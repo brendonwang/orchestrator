@@ -12,7 +12,38 @@ Terra applies these heuristics with native tools in Codex or Claude Code. There 
 
 ## Adaptive decomposition
 
-Split when independent outputs, distinct writes, parallel research or verification, smaller context, or easier acceptance justify coordination. Combine tiny work and tightly coupled changes. Compare expected total cost plus weighted elapsed time, including integration/rework, instead of maximizing task count. Require each child to have a distinct acceptance criterion and no cycle or duplicated goal. No fixed logical decomposition depth; native agent nesting/concurrency limits still apply. Luna can handle new necessary local work directly within its assigned scope; propose separately schedulable children to Terra with dependencies and effects. The root approves shared writes/contract changes, checks duplication and updates the ledger. Never delegate recursively to escape an attempt limit.
+Task granularity is Terra's responsibility, even when dispatch is automated. Choose it before assignment and revisit affected boundaries on material new evidence, not at every event. Optimize successful completion, not task count, utilization, or local worker speed.
+
+### Marginal decomposition rule
+
+Compare a credible combined plan with a candidate split that meets the same requirements and verification obligations. Use `J = E[C + lambda*T]`, where `C` is total resource cost and `T` is project elapsed time. Split only when `Delta J = J_split - J_combined` is materially negative. Qualitative comparisons suffice; do not invent prices, probabilities or time estimates. If the advantage is marginal or unclear, prefer the simpler combined plan unless independence is required for correctness or verification.
+
+| Benefit of splitting | Cost of splitting |
+|---|---|
+| Smaller relevant context, less exploration and easier acceptance | Repeated context loading and lost implicit knowledge |
+| Independent outputs and distinct writes | Handoffs, contract definition, coordination and conflicts |
+| Real concurrency on the critical path, including independent research/tests | Queueing, contention, synchronization and integration |
+| Localized failures, retries and recovery | Cross-boundary defects and rework |
+
+Evaluate project-level effects with actual available capacity, dependency slack and worker affinity. Parallelism that does not shorten completion or reduce expected cost is not itself a benefit. With `lambda=0`, do not pay a premium solely for speed. Compare the smallest useful split with the combined alternative; do not enumerate every possible partition.
+
+### Planning procedure
+
+1. Identify observable deliverables, required independence, dependencies, shared state and write scopes. Prefer cohesive units that an owner can understand, implement and verify end to end.
+2. Consider combining versus splitting at stable interfaces, distinct outputs, independent investigations/tests or costly failure boundaries. Bundle tightly coupled operations, sequential edits, tiny changes and work needing substantially identical context.
+3. Apply the marginal rule. A separate task needs a distinct deliverable and acceptance criterion, clear inputs/outputs and safe write scope. Do not split merely because a file, function or implementation step exists. Use a bounded scout only if resolving an unknown boundary is likely worth its cost.
+4. Stop subdividing when no further feasible split has a material expected benefit. Preserve required independent verification and real integration regardless of granularity; these may require separate owners/tasks even when splitting adds cost. No fixed task count, size or logical depth; native nesting/concurrency limits still apply.
+5. Validate the DAG for cycles, duplicated goals, hard versus soft dependencies and shared-write conflicts; retain integration gates. When new evidence justifies changing boundaries, update affected scopes/contracts and preserve completed work and attempt history. Do not churn active assignments for speculative gains.
+
+Luna handles necessary local work within scope; propose separately schedulable children to Terra with dependencies, acceptance and a short marginal justification. Terra owns task admission, approves shared writes/contract changes, checks duplication and updates the ledger. Never delegate recursively to escape an attempt limit.
+
+### Example: authentication
+
+- Under-decomposed: one task, "implement authentication". Large context, limited independent work and expensive failure recovery for a substantial full-stack change.
+- Well-decomposed: shared contract; backend; frontend; independent acceptance tests; integration. Set the contract first (Terra may do this directly if cheap). Backend, frontend and test work can overlap using the contract, disjoint writes and explicit assumptions; actual integration must pass before acceptance. Each task has an independently checkable output.
+- Over-decomposed: separate tasks for login, logout, password hashing, token creation, token parsing, form inputs, submit button, error message and cookie configuration. For a typical small feature, these share context and contracts; bundle cohesive backend/frontend work rather than paying nine handoffs. Split one of them only if its complexity, risk, independent acceptance or reduced recovery cost materially justifies it.
+
+These are illustrative alternatives, not prescribed task counts: a one-file login fix may be a single routine Luna task; a large authentication migration may need additional independently verifiable tasks.
 
 ## Worker affinity and lifecycle
 
