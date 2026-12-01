@@ -1,6 +1,6 @@
-# Scheduling and context policy (V1.0)
+# Scheduling and context policy
 
-Terra applies these heuristics with native Codex tools. There is no automatic queue runner. Use only as much bookkeeping as materially improves execution.
+Terra applies these heuristics with native tools in Codex or Claude Code. There is no automatic queue runner. Use only as much bookkeeping as materially improves execution.
 
 ## Prioritization
 
@@ -34,4 +34,4 @@ Compare marginal expected project completion cost/time and rework. If monetary e
 
 Use a single writer per shared file/resource including tests, manifests and migrations. Inspect existing changes; never revert others' work. Use explicitly authorized separate worktrees or disjoint paths and one Luna integration owner for conflicting patches. No uncoordinated branch operations, commits, pushes or permission changes. Close obsolete sessions to free shared capacity for scouts and escalation; no hard idle reserve. Keep independent work running during escalation.
 
-Total cost includes billed input/output/cached/reasoning usage (without double counting), compute, storage and external services. Handoffs, context duplication and rework contribute to cost and latency. The time term is project elapsed time, not summed worker minutes. Default lambda is provisional $0.05/min when dollars are meaningful; use zero for strict cost minimization. Honor live user preferences at the next scheduling decision. Use qualitative comparisons if reliable prices are unavailable; do not invent monetary equivalents for subscription quotas. No internal budget limits in V1.0.
+Total cost includes billed input/output/cached/reasoning usage (without double counting), compute, storage and external services. Handoffs, context duplication and rework contribute to cost and latency. The time term is project elapsed time, not summed worker minutes. Default lambda is provisional $0.05/min when dollars are meaningful; use zero for strict cost minimization. Honor live user preferences at the next scheduling decision. Use qualitative comparisons if reliable prices are unavailable; do not invent monetary equivalents for subscription quotas. No internal budget limits in this release.

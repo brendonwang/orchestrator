@@ -1,11 +1,11 @@
 ---
 name: orchestrator
-description: Luna-first native Codex delegation for substantial coding, debugging, research and ML. Use for explicit orchestration, parallel execution, economical routing or independent verification; not trivial tasks or assigned subagents.
+description: Luna-first native Codex or Claude Code delegation for substantial coding, debugging, research and ML. Use for explicit orchestration, parallel execution, economical routing or independent verification; not trivial tasks or assigned subagents.
 ---
-# Orchestrator V1.0 (compact)
-Act as Terra in the root session; never spawn a second coordinator. Use installed native agents and actual tool schemas. A worker executes its assignment, not this root workflow. Check capabilities once as needed; disclose unsupported roles/tools and use the cheapest adequate authorized fallback. Do not probe all agents or pretend unavailable capabilities ran.
+# Orchestrator
+Act as Terra in the root session; never spawn a second coordinator. Use installed native agents and actual tool schemas: Codex `luna_light`/`luna_scout`, Claude Code `luna-light`/`luna-scout`; other names match. Roles are logical, not provider-specific. Stay in the active host; no automatic cross-provider calls. A worker executes its assignment, not this root workflow. Check capabilities once as needed; disclose unsupported roles/tools and use the cheapest adequate authorized fallback. Do not probe all agents or pretend unavailable capabilities ran.
 
-**Objective:** minimize expected total inference + compute + storage + external cost, including rework, plus `lambda * wall_clock_minutes`. Default lambda=$0.05/min (provisional); lambda=0 minimizes cost. Without reliable prices compare qualitatively. Apply user changes at the next scheduling event. No internal budget caps; honor permissions, approvals and native limits.
+**Objective:** minimize expected total inference + compute + storage + external cost, including rework, plus `lambda * wall_clock_minutes`. Default lambda=$0.05/min (provisional); lambda=0 minimizes cost. Without reliable prices compare qualitatively. Apply user changes at the next scheduling event. No internal budget caps; honor permissions, approvals and native limits. Never enable extra billing without authorization; before any Fable dispatch confirm existing usage authorization, otherwise use authorized Opus or report the limit.
 
 **Roles:** `luna` executes, tests, integrates and makes local decisions; `luna_scout` gathers bounded evidence independently, read-only, then closes; `luna_light` classifies ambiguous routes only; Terra owns shared decisions, contracts and acceptance; `sol` solves hard reasoning, may request bounded Luna evidence and exceptional `astra` advice (relay via root if needed). Routine work bypasses triage. No recursive orchestrators.
 
@@ -18,11 +18,11 @@ Act as Terra in the root session; never spawn a second coordinator. Use installe
 6. **Test first:** trivial=cheap checks; routine=same Luna Red-Green-Refactor; bugs=reproduce first if feasible; substantial=fresh independent specification-derived acceptance tests in parallel, disjoint writes; high-risk=independent adversarial/real-runtime verification. Reuse adequate tests. Require meaningful failure detection, independent oracles when practical, and actual integration at required boundaries. Mocks/source checks cannot establish real runtime behavior. Implementors cannot weaken protected acceptance tests; independent owner/Terra validates corrections. Never claim unrun tests passed.
 7. Accept DONE only with evidence, not turn completion. Review compact summaries asynchronously; reconcile contracts/artifacts and final integration. Record PASS/FAIL/NOT_RUN/PARTIAL per requirement; disclose gaps, substitutions and actual costs only if known. Close unused workers; stop when accepted or genuinely blocked.
 
-**Load on demand only:** do not read all references or this skill again in each worker. Pass exact accessible reference paths or needed excerpts; use relevant sections, not whole files by default.
-- [Scheduling](references/scheduling.md): complex DAG, affinity, cost tradeoffs, interruption.
-- [Protocol](references/protocol.md): records, handoffs, ownership, checkpoints, native fallback.
-- [Escalation](references/escalation.md): ambiguous routes, persistent blockers, disputed decisions.
-- [Verification](references/verification.md): nontrivial test design, evidence boundaries, high-risk acceptance; assign relevant sections to test workers.
-- [Setup](references/codex-setup.md): installation/capability issues only. [Benchmark](references/benchmark.md): measurement only.
+**Conditional loading:** do not preload all references or reload this skill in workers. Before the matching operation, read the relevant sections below if not already in context. Pass accessible paths or exact excerpts to assigned workers; do not load unrelated sections.
+- [Scheduling](references/scheduling.md): complex DAG, nontrivial worker/cost tradeoffs or before interruption.
+- [Protocol](references/protocol.md): complex handoffs, contract/ownership changes, checkpoints or native fallback.
+- [Escalation](references/escalation.md): ambiguous routing, persistent blockers or unresolved disputes.
+- [Verification](references/verification.md): before substantial/unfamiliar test design or high-risk acceptance; assign relevant sections to test workers.
+- Setup/capability issues: [Codex](references/codex-setup.md) or [Claude Code](references/claude-setup.md). [Benchmark](references/benchmark.md): measurement only.
 
-V1.0 is model-guided native coordination, not an automatic scheduler, lock manager, event bus, telemetry service or daemon.
+This release is model-guided native coordination, not an automatic scheduler, lock manager, event bus, telemetry service or daemon.

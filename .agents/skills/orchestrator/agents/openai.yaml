@@ -3,6 +3,6 @@ interface:
   short_description: Luna-first delegation, economic routing, and test-first verification
   icon_small: assets/icon.svg
   icon_large: assets/icon.svg
-  default_prompt: Use $orchestrator to complete this task with economical native Codex agents and verified acceptance.
+  default_prompt: Use $orchestrator to complete this task with economical native agents and verified acceptance.
 policy:
   allow_implicit_invocation: true
