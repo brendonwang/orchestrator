@@ -12,9 +12,10 @@ hard deps: ...; soft deps: ...; integration deps: ...
 produces: ...; consumed: ... (tracked artifact IDs/versions, omit if none)
 read: ...; write: ...; contract/version: ...
 acceptance: observable checks; verification risk/mode: ...
+test roles: designer/suite provenance, assigned verifier, independence requirements; acceptor: root Terra (implicit defaults for routine)
 state: WAITING/READY/RUNNING/SUBMITTED/VERIFYING/BLOCKED/FAILED/DONE/CANCELLED
 attempt: ...; candidate snapshot/epoch: ...; evidence IDs/artifacts: ...; next: ...
-acceptance review: pending criteria/checks/approvals, verifier, accepted candidate/evidence IDs
+acceptance review: pending criteria/checks/approvals, actual verifier(s), accepted candidate/evidence IDs
 ```
 
 Use CHECKPOINTING/SUSPENDED only when a real safe stop/resume is supported. An independent or integration test can be a separate required task. Permit downstream provisional work using a declared assumption; require revalidation at integration. Parent closes only when mandatory children and its own acceptance pass. Keep only material status updates, not every shell command.
@@ -40,14 +41,31 @@ Normal path: `WAITING -> READY -> RUNNING -> SUBMITTED -> DONE`. If additional c
 | Action | Authority |
 |---|---|
 | Execute assigned work; submit completion evidence; routine self-verification | Assigned Luna (root Terra may do cheap direct work under the same acceptance rules) |
-| Required independent verification | Fresh designated Luna, not the implementation author; follow the independent evidence rules |
+| Substantial/high-risk test design | Independent Luna; reuse adequate independent suite with established provenance |
+| Substantial execution/verification | Assigned integrator or designated Luna; independent if required |
+| High-risk/required independent verification | Designated Luna fresh relative to implementation authors; may be the eligible independent designer; see verification risk and ownership |
 | Publish routine scoped artifact | Authorized producing Luna, with scoped evidence |
 | Accept consequential shared contract | Root Terra, with all applicable evidence and required independent verification/approvals |
 | Mark task DONE or reopen accepted task | Root Terra only |
 
-Before marking DONE, adjudicate each required criterion against actual evidence for the submitted revision, required independent checks, reconciled soft assumptions, valid pinned inputs, hard and integration gates, required approvals, and mandatory children. Check evidence applicability to the current candidate, including implementation-only changes, method and environment; see Evidence binding below. PASS must mean sufficient current evidence at the required boundary, not a worker assertion; FAIL, NOT_RUN or PARTIAL on a required criterion blocks acceptance. Review compact evidence and inspect supporting artifacts only as needed. Terra does not routinely repeat Luna's tests. A bounded Terra consultant or verifier may recommend acceptance/reopening but cannot change authoritative state. Review asynchronously without blocking unrelated work, and release/reassign an implementor when actually idle and safe; keep the submitted revision/evidence accessible and protect relevant write ownership while checks run. Only accepted accessible artifact gates can unblock a hard dependency before the producer's DONE; SUBMITTED and VERIFYING do not satisfy hard task gates.
+Before marking DONE, confirm required test design provenance and actual verifier eligibility separately (see verification risk and ownership). Adjudicate each required criterion against actual evidence for the submitted revision, required independent checks, reconciled soft assumptions, valid pinned inputs, hard and integration gates, required approvals, and mandatory children. Check evidence applicability to the current candidate, including implementation-only changes, method and environment; see Evidence binding below. PASS must mean sufficient current evidence at the required boundary, not a worker assertion; FAIL, NOT_RUN or PARTIAL on a required criterion blocks acceptance. Review compact evidence and inspect supporting artifacts only as needed. Terra does not routinely repeat Luna's tests. A bounded Terra consultant or verifier may recommend acceptance/reopening but cannot change authoritative state. Review asynchronously without blocking unrelated work, and release/reassign an implementor when actually idle and safe; keep the submitted revision/evidence accessible and protect relevant write ownership while checks run. Only accepted accessible artifact gates can unblock a hard dependency before the producer's DONE; SUBMITTED and VERIFYING do not satisfy hard task gates.
 
 If a check fails, preserve the submitted evidence and choose READY (actionable implementation rework), BLOCKED (specific missing prerequisite), or FAILED (failed outcome awaiting recovery/terminal decision); resume RUNNING only when rework is actually assigned. If only more evidence is needed, retain SUBMITTED or VERIFYING as appropriate. Do not erase attempts or weaken acceptance. Root Terra alone reopens DONE on material new evidence or invalidated required input: record reason, affected criteria and versions; withdraw affected acceptance and transition to SUBMITTED/VERIFYING for revalidation, READY for necessary rework, or BLOCKED if no useful progress is possible. Workers immediately report discovered invalidation and avoid unsafe use pending Terra reconciliation; do not continue treating known-invalid acceptance as valid. Preserve unrelated accepted artifacts/tasks. Stale submissions from superseded attempts or revisions cannot authorize DONE. An immutable historical PASS may be reused only with demonstrated applicability to the current candidate and valid authority; never transfer a stale submission or edit its original evidence. See tracked artifacts below for targeted invalidation. No extra scheduler, queue or mandatory database.
+
+### Verification role record (only non-default assignments or material risk)
+
+Use the risk matrix in `verification.md`. Routine roles are implicit from the implementor and root Terra; no mandatory extra worker or record. For substantial/high-risk criteria, assign roles and record provenance once per task or criterion group, with criterion-specific overrides as needed. Example (illustrative):
+
+```
+T07 / auth checks | risk: high
+implementors: luna-1, luna-2
+required: independent_design, independent_verify
+designer: luna-3 | suite: auth.acceptance@2 | design provenance: independent spec-derived
+verifier: luna-3 | assignment: independent verify | actual evidence: E017
+acceptor: root Terra | decision: pending
+```
+
+The designer may be the verifier if eligible; an implementation author is not an independent verifier of that implementation even if renamed, reassigned or moved to a new task. Track actual actor/session and contribution history; a new independent context may be required, not just a different task ID. On role/risk/candidate changes, recheck design provenance and verifier eligibility, preserve unaffected sufficient observations, and obtain missing required checks. Record criterion groups and assignments separately from immutable evidence observations; the evidence record's `verifier` identifies the actual actor. A test author's identity is not a verification result. A pending or failed verification does not grant acceptance. For the future scheduler, keep role constraints versioned with acceptance gates; normalize only when automation needs it, using the existing assignment history/evidence references rather than duplicating provenance or inventing a new worker class.
 
 ## Tracked artifacts and dependency targets
 
@@ -105,7 +123,7 @@ ID / objective / mode (implement, test design, independent verify, integrate, re
 Inputs and relevant contract/artifact versions; dependencies/assumptions
 Declared tracked outputs, publication gate/authority and evidence (if any)
 Owned write paths; other paths read-only; permission boundaries
-Acceptance criteria IDs/revisions, candidate/input scope and binding requirements; test-first/independence requirements
+Acceptance criteria IDs/revisions, candidate/input scope and binding requirements; risk, test-first, designer/verifier assignment and independent-design/verification requirements
 Specific escalation triggers; mandatory policy section paths/excerpts, including anticipated triggers
 ```
 
@@ -116,7 +134,7 @@ Recheck triggers when scope, evidence, dependencies or risk changes; supply newl
 ```
 T07 / attempt / revision | PASS / FAIL / PARTIAL / BLOCKED / NOT_RUN
 Completion submission or checkpoint/blocker; deliverable / exact artifact location
-Acceptance: criterion/revision -> bound evidence ID or inline binding -> result/pointer; pending checks
+Acceptance: criterion/revision -> bound evidence ID or inline binding -> result/pointer; pending checks; design provenance/actual verifier when required
 Contract/decision changes, unverified behavior or blocker (if any)
 Tracked artifact publications and consumed versions (if any; deltas only)
 Next action / new task proposal (if needed)

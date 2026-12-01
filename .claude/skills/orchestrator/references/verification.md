@@ -6,14 +6,25 @@ Optimize confidence in required behavior per unit of cost, not number of asserti
 
 ## 1. Risk and ownership
 
-| Risk | Default workflow |
-|---|---|
-| Trivial | Cheap syntax/static/sanity check appropriate to the change. |
-| Routine | Assigned Luna derives tests before implementation; confirm meaningful failure where practical, implement, rerun, refactor. |
-| Substantial | Fresh Luna independently designs specification-derived acceptance tests concurrently with implementation; use disjoint test paths. Integrate real components as required. |
-| High/critical | Independent test design and verification, relevant adversarial cases, invariants, real-runtime checks, targeted mutation/differential/stress/failure-recovery checks where justified. |
+Distinguish three responsibilities. The **test designer** derives the expected behavior and meaningful checks from the specification. The **verifier** actually runs the required checks (or performs the required analysis), interprets observed evidence, and reports gaps/results. The **acceptor** adjudicates whether that evidence satisfies the acceptance contract; only root Terra marks a task DONE or reopens it. Tool execution is not a separate agent role.
 
-Increase depth for shared interfaces, persistence, concurrency, security/permissions, destructive or irreversible behavior, hard correctness/complexity, past regressions, and large downstream impact. Test design independence means separate context and no implementor's reasoning before deriving expected behavior where feasible. For required independent verification use a fresh designated Luna separate from the implementation author; an author reviewing its own work is self-verification. Independent test design and actual independent verification are distinct obligations; preserve the assigned risk requirements. Reuse existing adequate independent tests. Bug fixes should reproduce the reported failure before fixing it; document if reproduction is impossible. Do not require a second model for every routine task.
+| Risk | Default test designer | Default execution/verification | Task acceptance | Method |
+|---|---|---|---|---|
+| Trivial | Implementor | Implementor | Root Terra | Cheap syntax/static/sanity checks appropriate to the change. |
+| Routine | Implementor | Implementor | Root Terra | Derive tests first, meaningful red when practical, implement, rerun/refactor. |
+| Substantial | Independent Luna | Integrator or designated Luna | Root Terra | Specification-derived acceptance tests in parallel, disjoint writes; actual integration as required. |
+| High-risk / critical | Independent Luna | Independent designated Luna | Root Terra | Independently run and evaluate required checks; relevant adversarial, invariant, real-runtime and targeted mutation/differential/stress/recovery checks where justified. |
+
+Assign risk and applicable roles before implementation. Increase depth for shared interfaces, persistence, concurrency, security/permissions, destructive or irreversible behavior, hard correctness/complexity, past regressions, and large downstream impact. If risk rises, revise the affected role/verification gates before continuing or accepting; do not silently downgrade risk to reuse cheap evidence. Apply the stricter requirement wherever criteria differ in risk. Record any justified stricter role requirement or user constraint; missing required independence is a gap, not PASS.
+
+### Independence and role reuse
+
+- Design independence: use a Luna fresh relative to implementation reasoning, derive expected behavior from requirements/interfaces before exposure to the implementation author's rationale where feasible, and protect acceptance tests from unilateral implementor edits. Inspect code afterward when needed to exercise real behavior. Reuse adequate existing independently derived tests when their provenance and current applicability are established; no compulsory duplicate test authorship.
+- Verification independence: the designated Luna must be separate from all implementation authors for the subject under review, with context independent of their solution reasoning. It must actually execute/observe the required check and evaluate the evidence for the bound candidate, rather than accept an implementor's PASS, merely read a report, or rely on independent test authorship. Local self-checks remain useful but do not satisfy this obligation. Where a check is analytical rather than executable, independently carry out the required analysis and record its basis.
+- The designer and verifier are responsibilities, not necessarily distinct sessions. At substantial risk, prefer the existing integrator or independent test designer as designated verifier when appropriate; an integrator who implemented part of the subject may verify only where independent execution is not required and must label the result non-independent. At high risk, the independently spawned designer may continue as verifier if still independent of implementation, capable of judging the evidence, and no requirement demands a distinct fresh perspective from the test author. Use a fresh separate Luna when the test/oracle itself needs independent challenge, design context is contaminated, or another verification requirement demands it. Record independence limitations and arrange a qualifying check; do not silently substitute self-verification.
+- Do not spawn one worker per responsibility by default. A single Luna suffices for trivial/routine work, and root Terra may directly handle cheap clear work under the same rules. A substantial task usually needs the implementor and one independent design session, using an eligible existing integrator/designer for execution; high-risk work needs an independent verifier, not necessarily a third session. Reuse adequate snapshot-bound evidence if it meets the current role and risk requirements. Terra reviews compact evidence without routinely rerunning tests. Bug fixes should reproduce the reported failure before fixing it; document if reproduction is impossible.
+
+Record the design owner (or established suite provenance), assigned verifier, actual verifier, applicable independent-design/verification requirements and acceptor by task or criterion group (see protocol). No additional record for every routine local test. Evaluate independence against assignment/contribution history, not role labels or self-assertions; an agent's logical name or a new task ID alone cannot establish independence. Distinguish required checks that remain pending from work that passed.
 
 ## 2. Specification-first method
 
@@ -21,7 +32,7 @@ Increase depth for shared interfaces, persistence, concurrency, security/permiss
 2. Think of plausible defects (off-by-one, wrong domain, dropped field, stale state, partial failure, race, ignored authorization, bypassed real component). Choose cases that distinguish these from correct behavior.
 3. Build an independent oracle: expected exact outputs from the specification, a simpler reference, exhaustive enumeration for small inputs, invariants/metamorphic properties, or known-good fixtures. Avoid copying the target algorithm into the oracle. If outputs are nondeterministic, define measurable tolerances and seeded or controlled conditions.
 4. Select the cheapest sufficient evidence boundary. Cover relevant normal/boundary/invalid inputs, complete output contract, exceptional states and state transitions. Verify negative outcomes and forbidden side effects explicitly, not just a success return code.
-5. Run tests against missing/incorrect behavior before implementation if feasible; ensure failure is for the intended reason rather than a syntax/setup error. For already correct existing behavior, use a known defect or targeted mutation if needed. Implement, rerun, and keep regression checks green. Independent test designer may finish concurrently; integrator then runs the accepted suite against actual code.
+5. Run tests against missing/incorrect behavior before implementation if feasible; ensure failure is for the intended reason rather than a syntax/setup error. For already correct existing behavior, use a known defect or targeted mutation if needed. Implement, rerun, and keep regression checks green. Independent test designer may finish concurrently; the designated verifier runs the accepted suite against actual code, independently of implementation authors when required by section 1.
 6. Challenge weak tests. For high-risk logic, run representative known-wrong variants or safe targeted mutations in a disposable copy; verify tests fail for the expected assertion and restore the original. Do not mutate user work in place, run destructive tests against real accounts/data, or imply mutation tests were run when only contemplated.
 7. Preserve reproduction commands, seeds, failing inputs, actual output and relevant artifact paths. Add a regression for discovered defects. Report remaining gaps.
 
@@ -68,7 +79,7 @@ Implementor may change its own local tests if correcting a demonstrable error; n
 Criterion/revision | required boundary | bound evidence ID or inline binding | PASS/FAIL/NOT_RUN/PARTIAL | evidence path
 ...
 Plausible defects checked (actual tests or clearly labeled analysis)
-Independent reviewer/test owner (if actually used)
+Test designer/suite provenance; actual verifier; required independence and limitations (if applicable)
 Unverified requirements / reason / next check
 ```
 
@@ -104,7 +115,7 @@ stability: confirmed
 coverage: conservative
 ```
 
-The optional `../assets/evidence.schema.json` defines normalized records for eventual machine ingestion; compact prose/inline equivalent suffices in V1.0.2. Subject/method/environment keys identify stable resource scopes, values identify actual observed snapshots/conditions (e.g. revisions, digests, controlled monotonic generations). Use `unknown` explicitly when identity is missing; never match unknown to unknown for acceptance. Inputs bind logical artifact IDs to exact versions. Empty maps mean no relevant bindings in that category, not unchecked data. `scoped` coverage requires a defensible dependency scope, `conservative` widens uncertain dependency scope (e.g. whole relevant worktree); if coverage cannot be made sufficient, mark `unknown`. Use optional `valid_until` for a justified time-dependent validity limit; otherwise track relevant external state and recheck when necessary. Verify actor identity/independence from assignment history, not self-asserted flags. Schema validity alone is not evidence quality, identity or approval.
+The optional `../assets/evidence.schema.json` defines normalized records for eventual machine ingestion; compact prose/inline equivalent suffices in V1.0.2. Subject/method/environment keys identify stable resource scopes, values identify actual observed snapshots/conditions (e.g. revisions, digests, controlled monotonic generations). Use `unknown` explicitly when identity is missing; never match unknown to unknown for acceptance. Inputs bind logical artifact IDs to exact versions. Empty maps mean no relevant bindings in that category, not unchecked data. `scoped` coverage requires a defensible dependency scope, `conservative` widens uncertain dependency scope (e.g. whole relevant worktree); if coverage cannot be made sufficient, mark `unknown`. Use optional `valid_until` for a justified time-dependent validity limit; otherwise track relevant external state and recheck when necessary. Verify actor identity, test/oracle design provenance and independence from assignment/contribution history, not self-asserted flags. `verifier` identifies the actual observer/evaluator, not a proposed reviewer or test author merely by virtue of authorship. Schema validity alone is not evidence quality, identity or approval.
 
 ### Applicability and economical reuse
 
