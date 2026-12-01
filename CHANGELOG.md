@@ -2,6 +2,21 @@
 
 Recovered v1.0.x releases, newest first.
 
+# Orchestrator v1.0.2 — stronger coordination and acceptance semantics
+
+## Highlights
+- Adds the marginal decomposition rule, feasibility-first planning and explicit admission criteria for optional work.
+- Introduces task- and versioned-artifact-level dependencies, scoped early publication, pinned versions and targeted invalidation.
+- Separates execution, submission, active verification and acceptance (`SUBMITTED`, `VERIFYING`, `DONE`); Terra owns final acceptance.
+- Binds evidence to tested implementation, criterion revision, input versions, method and relevant runtime conditions; includes an optional JSON evidence schema.
+- Clarifies independent test design, verification, acceptance authority and risk-based role reuse.
+- Reconciles publication events into Terra's canonical ledger before releasing hard dependencies; fences stale or conflicting events.
+- Defines L1 active context, L2 authoritative project state and L3 history/evidence for selective loading and compaction recovery.
+
+## Scope
+The scheduler ingestion and event semantics are design guidance only; V1.0.2 does not introduce an automatic scheduler, database, event bus or daemon. The recovered intermediate revisions keep their original `1.0.2` metadata and are preserved under dated snapshot tags.
+
+
 # Orchestrator v1.0.1 — native cross-host support
 
 ## Highlights
