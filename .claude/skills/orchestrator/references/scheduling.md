@@ -1,14 +1,55 @@
 # Scheduling and context policy
 
+Sections: [Prioritization](#prioritization) | [Dependency targets and readiness gates](#dependency-targets-and-readiness-gates) | [Adaptive decomposition](#adaptive-decomposition) | [Worker affinity and lifecycle](#worker-affinity-and-lifecycle) | [Wait, spawn or interrupt](#wait-spawn-or-interrupt) | [Examples](#examples) | [Integration ownership and objective details](#integration-ownership-and-objective-details).
+
 Terra applies these heuristics with native tools in Codex or Claude Code. There is no automatic queue runner. Use only as much bookkeeping as materially improves execution.
 
 ## Prioritization
 
-1. Reconcile real completion/blocker events; update affected task statuses, dependency/contract versions and evidence.
-2. Identify useful ready work with valid scope, dependencies, and safe write ownership. Soft dependencies permit declared assumptions or mocks; integration dependencies require actual artifacts at acceptance.
+1. Reconcile actual completion, artifact publication, invalidation and blocker events; update affected task statuses, dependency/contract versions and evidence.
+2. Identify useful ready work with valid scope, satisfied hard task/artifact gates, and safe write ownership. Soft dependencies permit declared assumptions or mocks; integration gates require accepted targets and actual checks at acceptance. See Dependency targets and readiness gates.
 3. Estimate effort relative to comparable tasks (XS=1,S=2,M=4,L=8,XL=16). These are ordinal planning weights, not minutes or token forecasts. For a meaningful DAG, estimate longest remaining dependency path, `L(v)=w(v)+max L(successors)` (zero max for a leaf). Ready-task slack is approximately maximum ready path minus its path length; resource contention and soft edges make this heuristic, not an optimal schedule.
 4. Prefer P0 critical-path work and actionable blockers; P1 near-critical work and work that unlocks other required tasks; P2 other required tasks; P3 admitted optional work under the objective policy below; P4 deferred. Within classes prefer low slack, number of tasks actually unlocked, long remaining path, lower context transfer cost, and then older tasks. Priorities may change on new evidence. Verification and escalation inherit affected work's urgency.
 5. Select the cheapest adequate available execution route and dispatch useful work continuously. Wait for a relevant native event only when nothing useful can proceed. Avoid periodic status calls, fixed batch barriers and duplicate surveys. Review material events, not token-level activity.
+
+## Dependency targets and readiness gates
+
+Separate task granularity from dependency granularity. Prefer the coarsest economically efficient execution tasks and the finest economically justified prerequisite boundaries. If a cohesive task can produce a useful, independently acceptable intermediate output, register the artifact instead of splitting solely to expose readiness. See `protocol.md` for record syntax, scoped acceptance, publication authority and version invalidation. A logical milestone is an artifact, not another task type.
+
+| Dependency type | Task target | Artifact target |
+|---|---|---|
+| Hard (start/resume gate) | Required task DONE with valid acceptance | Required accepted, accessible artifact version, irrespective of producer task state |
+| Soft (provisional) | Proceed with an explicit assumption about unfinished work | Proceed with a declared assumption/mock; reconcile before acceptance |
+| Integration (acceptance gate) | Required task DONE and actual integration evidence | Required accepted artifact version and actual integration evidence at the intended boundary |
+
+On dispatch/resume, resolve and pin required versions. READY means all hard gates and actual resources/write scopes permit useful work; soft dependencies do not block if provisional work is meaningful and authorized. Integration dependencies do not prevent independent implementation, but block DONE until satisfied and the required real integration checks pass. A worker with no remaining independent work can checkpoint/yield and wait for the acceptance gate without occupying active capacity when supported. If a soft assumption is contradicted, reconcile it before continuing affected work or accepting the output. Publication of an accepted artifact is a readiness event: release eligible consumers at the next supported native event without waiting for the producer's entire turn/task if possible. Recheck affected gates on version changes, failures and resume; preserve unaffected accepted outputs. Do not treat a draft, mutable path, or unavailable artifact as a satisfied hard dependency.
+
+### Validate the blocking graph
+
+For simple plans retain ordinary task dependencies. Where intermediate publication or acceptance dependencies matter, reason over conditions rather than a projection onto task IDs: `start(T)`, `publish(A@v)` and `accept(T)`; include real intermediate phases only when needed. Add edges prerequisite -> dependent:
+
+- `start(T) -> publish(A@v)` for a task-produced artifact; add the actual prerequisites of that publication (including dependencies needed specifically to produce it). Add `publish(A@v) -> accept(T)` only for outputs required by T's acceptance.
+- `start(T) -> accept(T)`; hard task dependencies give `accept(producer) -> start(consumer)`, hard artifact dependencies give `publish(A@v) -> start(consumer)`. For integration, use the target's corresponding accept/publish condition -> `accept(consumer)`; include real integration check prerequisites, not just artifact existence.
+- Soft assumptions do not add start-blocking edges; include their actual reconciliation requirements at acceptance. Pre-existing valid artifacts are satisfied roots. Declare actual conditions needed to perform checks and publish intermediate artifacts; do not make an output depend on its producer's own final acceptance unless that is truly required.
+
+Check for cycles and missing/unreachable prerequisites among actual unsatisfied blocking conditions. A task-ID cycle can be feasible when a producer's early artifact unlocks the consumer and consumer evidence is required only for producer acceptance. Conversely, reject a real circular start/publication/acceptance gate; correct the plan or explicitly authorized assumptions, never downgrade a genuine hard gate merely to make a graph acyclic. Include scoped acceptance/approval and evidence prerequisites when reasoning about cycles. For critical-path estimates with intermediate gates, estimate remaining work per sequential phase once (avoid charging the full task weight to both publication and acceptance). Use the nearest material unlock and remaining slack; keep this qualitative if fine estimates would cost more than they save. Do not build a second runtime or pretend the host automatically schedules artifact events.
+
+### Example: database layer and API
+
+```
+T01 | Implement database layer | required | L | luna-1
+produces: db.schema, db.runtime
+acceptance: schema defined; CRUD works; persistence tests pass; transactions safe
+state: RUNNING
+
+T02 | Implement API | required | M | luna-2
+hard deps: artifact:db.schema
+integration deps: artifact:db.runtime
+consumed: db.schema@1 (after dispatch)
+acceptance: API contract and real database integration tests pass
+```
+
+Declare `db.schema` with independent schema/contract checks and `db.runtime` with working database criteria. When `db.schema@1` is ACCEPTED and accessible, T02 may start while T01 implements CRUD and verifies persistence/concurrency. If the schema is only assumed, T02 can start only under an explicit soft dependency and must reconcile; it cannot claim accepted-schema evidence. T02 cannot be DONE until `db.runtime` is accepted and real integration passes. If T01's transaction test fails but does not affect schema validity, T02's schema-dependent implementation may continue; acceptance still waits for runtime. A faulty schema invalidates only affected uses and derived outputs, requiring targeted revalidation. If T01 instead requires T02's independent API evidence before its own final acceptance, check the actual gate graph: `start(T01) -> publish(schema) -> start(T02) -> publish(api.evidence) -> accept(T01)` is feasible when API evidence itself does not require T01 acceptance; if it does, the real cycle must be resolved. This is one producer task, not artificial separate schema/CRUD worker assignments.
 
 ## Adaptive decomposition
 
@@ -30,10 +71,10 @@ Evaluate project-level effects with actual available capacity, dependency slack 
 ### Planning procedure
 
 1. Identify observable deliverables, required independence, dependencies, shared state and write scopes. Prefer cohesive units that an owner can understand, implement and verify end to end.
-2. Consider combining versus splitting at stable interfaces, distinct outputs, independent investigations/tests or costly failure boundaries. Bundle tightly coupled operations, sequential edits, tiny changes and work needing substantially identical context.
+2. Consider combining versus splitting at stable interfaces, distinct outputs, independent investigations/tests or costly failure boundaries. Expose material intermediate outputs as artifact gates without splitting cohesive tasks merely to unlock consumers. Bundle tightly coupled operations, sequential edits, tiny changes and work needing substantially identical context.
 3. Apply the marginal rule. A separate task needs a distinct deliverable and acceptance criterion, clear inputs/outputs and safe write scope. Do not split merely because a file, function or implementation step exists. Use a bounded scout only if resolving an unknown boundary is likely worth its cost.
 4. Stop subdividing when no further feasible split has a material expected benefit. Preserve required independent verification and real integration regardless of granularity; these may require separate owners/tasks even when splitting adds cost. No fixed task count, size or logical depth; native nesting/concurrency limits still apply.
-5. Validate the DAG for cycles, duplicated goals, hard versus soft dependencies and shared-write conflicts; retain integration gates. When new evidence justifies changing boundaries, update affected scopes/contracts and preserve completed work and attempt history. Do not churn active assignments for speculative gains.
+5. Validate the blocking-condition graph for real cycles, missing producers, duplicated goals, hard versus soft dependencies and shared-write conflicts; retain integration gates. When new evidence justifies changing boundaries, update affected scopes/contracts and preserve completed work and attempt history. Do not churn active assignments for speculative gains.
 
 Luna handles necessary local work within scope; propose separately schedulable children to Terra with dependencies, acceptance and a short marginal justification. Terra owns task admission, approves shared writes/contract changes, checks duplication and updates the ledger. Never delegate recursively to escape an attempt limit.
 

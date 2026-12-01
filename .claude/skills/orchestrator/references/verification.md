@@ -58,6 +58,8 @@ Select evidence per requirement, not a fixed tier for every test. More E0/E1 ass
 
 ## 6. Protect acceptance and report
 
+Apply the same risk/independence and evidence-boundary rules to early tracked artifact acceptance, scoped to its declared use. An accepted interface/schema is not proof of working integration or producer-task completion. Record exact consumed versions and revalidate affected evidence after invalidation or incompatible updates (see the artifact section of `protocol.md`).
+
 Implementor may change its own local tests if correcting a demonstrable error; never weaken assertions or delete failures to obtain green. Shared acceptance criteria and independently authored tests have a designated owner. Implementor proposes correction with specification evidence; independent owner or Terra validates and authorizes before modification, record rationale/version. The user alone authorizes reduced requirements. Prevent racing writes and preserve baseline evidence. Verification is complete only when required criteria have actual evidence at the right boundary. An integration task rechecks all affected contracts and cross-component behavior; task-local success is insufficient.
 
 ```
