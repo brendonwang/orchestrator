@@ -1,0 +1,10 @@
+# Optional configuration example; merge only the settings you want into an
+# existing trusted .codex/config.toml (project) or ~/.codex/config.toml (user).
+# Do not overwrite an existing config or change permission/approval settings.
+# The concurrency cap is a native resource ceiling, not a spending limit.
+model = "gpt-6.1-terra"
+model_reasoning_effort = "medium"
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 6
