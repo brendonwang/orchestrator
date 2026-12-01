@@ -1,6 +1,6 @@
 # Compact task, decision and evidence protocol
 
-Sections: [Task record](#task-record) | [Tracked artifacts and dependency targets](#tracked-artifacts-and-dependency-targets) | [Assignment to Luna](#assignment-to-luna) | [Worker result (usually 60-150 tokens, expand for material risk)](#worker-result-usually-60-150-tokens-expand-for-material-risk) | [Shared records and messages](#shared-records-and-messages) | [Checkpoint](#checkpoint) | [Native capability and role defaults (only if needed)](#native-capability-and-role-defaults-only-if-needed).
+Sections: [Task record](#task-record) | [Task lifecycle and acceptance authority](#task-lifecycle-and-acceptance-authority) | [Tracked artifacts and dependency targets](#tracked-artifacts-and-dependency-targets) | [Assignment to Luna](#assignment-to-luna) | [Worker result (usually 60-150 tokens, expand for material risk)](#worker-result-usually-60-150-tokens-expand-for-material-risk) | [Shared records and messages](#shared-records-and-messages) | [Checkpoint](#checkpoint) | [Native capability and role defaults (only if needed)](#native-capability-and-role-defaults-only-if-needed).
 
 Use concise text and native plans; do not force serialization, a dashboard, or a database. Give each agent only relevant context. Store verbose output in accessible artifacts; return exact pointers. If an agent cannot access a file, pass only the required excerpt. No credentials or real sensitive data in handoffs or logs.
 
@@ -12,11 +12,42 @@ hard deps: ...; soft deps: ...; integration deps: ...
 produces: ...; consumed: ... (tracked artifact IDs/versions, omit if none)
 read: ...; write: ...; contract/version: ...
 acceptance: observable checks; verification risk/mode: ...
-state: WAITING/READY/RUNNING/BLOCKED/FAILED/DONE/CANCELLED
+state: WAITING/READY/RUNNING/SUBMITTED/VERIFYING/BLOCKED/FAILED/DONE/CANCELLED
 attempt: ...; evidence/artifact: ...; next: ...
+acceptance review: pending checks/approvals, verifier, accepted revision (when applicable)
 ```
 
-Use CHECKPOINTING/SUSPENDED only when a real safe stop/resume is supported. DONE means required evidence supports acceptance, not merely that a turn ended. FAILED is an attempt/task outcome requiring a recovery decision; BLOCKED identifies a specific prerequisite. An independent or integration test can be a separate required task. Permit downstream provisional work using a declared assumption; require revalidation at integration. Mark affected tasks stale and re-open acceptance when a contract or evidence changes. Parent closes only when mandatory children and its own acceptance pass. Keep only material status updates, not every shell command.
+Use CHECKPOINTING/SUSPENDED only when a real safe stop/resume is supported. An independent or integration test can be a separate required task. Permit downstream provisional work using a declared assumption; require revalidation at integration. Parent closes only when mandatory children and its own acceptance pass. Keep only material status updates, not every shell command.
+
+## Task lifecycle and acceptance authority
+
+Execution, verification and acceptance are distinct. Terra owns the authoritative task ledger; worker returns are proposed evidence/status deltas, not task acceptance. Use these states for tracked tasks (not every local operation):
+
+| State | Meaning |
+|---|---|
+| WAITING | Not yet eligible for implementation: a prerequisite is missing. |
+| READY | Hard gates and safe scope permit implementation; no active assignment yet. |
+| RUNNING | Assigned implementation or necessary rework in progress. |
+| SUBMITTED | Implementation deliverable and current completion evidence submitted for Terra adjudication; independent/integration checks or approvals may still be pending. No implementation is presumed active. |
+| VERIFYING | Additional acceptance evidence is actively being collected for the submitted revision by a designated verifier/integrator. |
+| BLOCKED | A specific prerequisite, access, or unresolved decision prevents useful progress; record blocker and next action. |
+| FAILED | Failed attempt/task outcome requiring a recovery or terminal-failure decision; preserve evidence and attempt history. |
+| DONE | Root Terra accepted the current deliverable and all required evidence. |
+| CANCELLED | Authorized termination without claiming acceptance. |
+
+Normal path: `WAITING -> READY -> RUNNING -> SUBMITTED -> DONE`. If additional checks are needed, `SUBMITTED -> VERIFYING -> SUBMITTED -> DONE` (Terra may accept in the same event that receives the verification evidence). When verification is not active and the submission is usable but awaiting a dependency, reviewer, approval or more evidence, retain SUBMITTED and record the pending gate. The implementor's local test-first verification happens within RUNNING; independent test design may occur in parallel before submission. Do not force a separate acceptance turn or verification task when the existing evidence suffices. A partial implementation checkpoint, interrupted turn, or worker failure is not a completion submission. A complete implementation with explicitly missing checks may be SUBMITTED but cannot be accepted on that basis alone.
+
+| Action | Authority |
+|---|---|
+| Execute assigned work; submit completion evidence; routine self-verification | Assigned Luna (root Terra may do cheap direct work under the same acceptance rules) |
+| Required independent verification | Fresh designated Luna, not the implementation author; follow the independent evidence rules |
+| Publish routine scoped artifact | Authorized producing Luna, with scoped evidence |
+| Accept consequential shared contract | Root Terra, with all applicable evidence and required independent verification/approvals |
+| Mark task DONE or reopen accepted task | Root Terra only |
+
+Before marking DONE, adjudicate each required criterion against actual evidence for the submitted revision, required independent checks, reconciled soft assumptions, valid pinned inputs, hard and integration gates, required approvals, and mandatory children. PASS must mean sufficient evidence at the required boundary, not a worker assertion; FAIL, NOT_RUN or PARTIAL on a required criterion blocks acceptance. Review compact evidence and inspect supporting artifacts only as needed. Terra does not routinely repeat Luna's tests. A bounded Terra consultant or verifier may recommend acceptance/reopening but cannot change authoritative state. Review asynchronously without blocking unrelated work, and release/reassign an implementor when actually idle and safe; keep the submitted revision/evidence accessible and protect relevant write ownership while checks run. Only accepted accessible artifact gates can unblock a hard dependency before the producer's DONE; SUBMITTED and VERIFYING do not satisfy hard task gates.
+
+If a check fails, preserve the submitted evidence and choose READY (actionable implementation rework), BLOCKED (specific missing prerequisite), or FAILED (failed outcome awaiting recovery/terminal decision); resume RUNNING only when rework is actually assigned. If only more evidence is needed, retain SUBMITTED or VERIFYING as appropriate. Do not erase attempts or weaken acceptance. Root Terra alone reopens DONE on material new evidence or invalidated required input: record reason, affected criteria and versions; withdraw affected acceptance and transition to SUBMITTED/VERIFYING for revalidation, READY for necessary rework, or BLOCKED if no useful progress is possible. Workers immediately report discovered invalidation and avoid unsafe use pending Terra reconciliation; do not continue treating known-invalid acceptance as valid. Preserve unrelated accepted artifacts/tasks. Stale submissions from superseded attempts or revisions cannot authorize DONE. See tracked artifacts below for targeted invalidation. No extra scheduler, queue or mandatory database.
 
 ## Tracked artifacts and dependency targets
 
@@ -46,7 +77,7 @@ evidence: command/result or evidence pointer; verifier/approval if required
 ```
 
 - EXPECTED = declared output, not available; PROVISIONAL = draft or available but not yet verified for declared use; ACCEPTED = evidence, required authorization/verification, and consumer-accessible version meet the artifact's scoped criteria. Partial task acceptance is not full task acceptance. Do not infer CRUD, persistence, or concurrency correctness from an accepted schema.
-- The producing Luna may validate and publish a routine artifact within assigned authority without waiting for Terra's review. For consequential shared contracts or high-risk outputs, obtain the existing applicable independent verification and/or Terra approval before marking ACCEPTED; apply `verification.md` risk rules, and Terra's authority over shared contracts and breaking changes. Do not substitute a supervisor's opinion for required independent/runtime evidence. If permission, evidence or access is missing, keep PROVISIONAL. Terra owns the central record; workers publish evidence/deltas through native messaging or return and Terra reconciles them. Do not require Terra to re-execute routine validation.
+- The producing Luna may validate and publish a routine artifact within assigned authority without waiting for Terra's review. Root Terra must accept consequential shared contracts (including breaking changes) with the applicable evidence/approvals. High-risk outputs require the independent verification specified by `verification.md` and Terra approval where its authority is required; obtain these before marking ACCEPTED. Do not substitute a supervisor's opinion for required independent/runtime evidence. If permission, evidence or access is missing, keep PROVISIONAL. Terra owns the central record; workers publish evidence/deltas through native messaging or return and Terra reconciles them. Do not require Terra to re-execute routine validation.
 - Before publication, verify required prerequisites, versioned content, scoped acceptance evidence, and accessibility to authorized consumers (including across worktrees). Preserve the accepted revision/snapshot or an immutable reference; never overwrite accepted content under the same version. Report `artifact.accepted db.schema@1 | T01/attempt-1 | location | evidence | intended use` at a useful boundary; notify only affected consumers. When native messaging cannot deliver mid-turn, yield a compact checkpoint/result and resume the same task/session when possible; do not mark DONE or invent an event bus. Avoid extra turns if unlocking work has no material benefit.
 - Record each material consumption/derived output against the exact input versions, including verification evidence and unresolved assumptions; omit this bookkeeping for untracked local files. Treat old/stale attempts' messages as untrusted until reconciled against current scope, ownership, evidence and version. Include relevant consumed/published versions in result and checkpoint records.
 
@@ -54,7 +85,7 @@ evidence: command/result or evidence pointer; verifier/approval if required
 
 Publish changed content as a new version with its own acceptance evidence. SUPERSEDED denotes a replaced version, not necessarily an erroneous one. Existing pinned consumers may continue on a superseded immutable version only if the owner confirms it remains accessible, valid and compatible with the required contract and eventual integration target; otherwise revalidate or migrate. New consumers resolve an accepted current version unless explicitly authorized to use a still-valid older version. Never interpret supersession as automatic compatibility or automatic failure. INVALIDATED means the version's acceptance no longer holds; it satisfies no gate. Revalidation after invalidation requires new evidence and an explicitly accepted new version; keep the old history. No silent retargeting or use of invalidated results.
 
-On producer failure, preserve unaffected accepted outputs. Trace invalidation through actual consumed versions and derived artifacts/acceptance evidence, not the entire producer task's descendants. For each affected consumer, determine whether the changed property was required; notify owners, block/checkpoint unsafe affected work, reopen affected DONE acceptance and invalidate affected derived outputs/evidence. A compatible update may require only targeted revalidation, not rerunning an entire task. Rebind a consumer only after recording compatibility or migration and required checks. Unaffected work continues. Terra resolves shared changes under the ordinary ownership/escalation rules. Use the same native plan/ledger and event boundaries; no additional daemon or mandatory database.
+On producer failure, preserve unaffected accepted outputs. Trace invalidation through actual consumed versions and derived artifacts/acceptance evidence, not the entire producer task's descendants. For each affected consumer, determine whether the changed property was required; notify owners, block/checkpoint unsafe affected work, have root Terra reopen affected DONE acceptance and invalidate affected derived outputs/evidence. A compatible update may require only targeted revalidation, not rerunning an entire task. Rebind a consumer only after recording compatibility or migration and required checks. Unaffected work continues. Terra resolves shared changes under the ordinary ownership/escalation rules. Use the same native plan/ledger and event boundaries; no additional daemon or mandatory database.
 
 ## Assignment to Luna
 
@@ -72,15 +103,15 @@ Recheck triggers when scope, evidence, dependencies or risk changes; supply newl
 ## Worker result (usually 60-150 tokens, expand for material risk)
 
 ```
-T07 | PASS / FAIL / PARTIAL / BLOCKED / NOT_RUN
-Deliverable / exact artifact location
+T07 / attempt / revision | PASS / FAIL / PARTIAL / BLOCKED / NOT_RUN
+Completion submission or checkpoint/blocker; deliverable / exact artifact location
 Acceptance: criterion -> command/observation -> result; evidence pointer
 Contract/decision changes, unverified behavior or blocker (if any)
 Tracked artifact publications and consumed versions (if any; deltas only)
 Next action / new task proposal (if needed)
 ```
 
-If failure, include exact failure signature, independent attempts and why they failed, minimal reproduction, and the remaining question. Avoid pasting full logs; preserve originals in permitted artifacts. Scouts return findings with paths/symbols/sources and proposed tasks, not speculative conclusions. Independent reviewers report actual findings, severity and evidence, not style-only critique.
+A completion submission requests SUBMITTED; PASS describes evidence, not authority to mark DONE. Distinguish remaining implementation from pending acceptance checks; record required independent verifier/approvals and unresolved checks. Verification results identify the exact submitted revision and criteria checked; never claim task acceptance on Terra's behalf. If failure, include exact failure signature, independent attempts and why they failed, minimal reproduction, and the remaining question. Avoid pasting full logs; preserve originals in permitted artifacts. Scouts return findings with paths/symbols/sources and proposed tasks, not speculative conclusions. Independent reviewers report actual findings, severity and evidence, not style-only critique.
 
 ## Shared records and messages
 
