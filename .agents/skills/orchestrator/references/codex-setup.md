@@ -43,3 +43,7 @@ The root manually enforces the scheduling policy with native spawn/follow-up/wai
 - https://developers.openai.com/codex/config-reference (configuration fields)
 - https://developers.openai.com/codex/cli/reference (CLI model and config options)
 - https://developers.openai.com/api/docs/models (model identifiers and advertised efforts)
+
+## Compact loading
+
+The root entrypoint contains the minimum operating policy. Do not eagerly read all references, reopen the skill in assigned agents, or copy root instructions into each assignment. Role TOMLs are self-contained for routine work; only load a reference section when the relevant branch requires it. For routine tests the built-in test-first policy is sufficient; load detailed testing techniques for unfamiliar or substantial verification. Actual Codex token overhead, inherited context and caching depend on the client; this package changes instruction text, not native context injection.

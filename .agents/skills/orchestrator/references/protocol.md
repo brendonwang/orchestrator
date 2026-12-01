@@ -56,3 +56,9 @@ Write ownership; any active side effects/processes
 ```
 
 Before resuming, verify artifacts and contract versions still match. Ignore stale completion from superseded attempts until reconciled. Do not transfer write ownership until the previous writer is confirmed stopped or safely isolated.
+
+## Native capability and role defaults (only if needed)
+
+Root uses the active model as Terra; launch with actual Terra when available. The skill cannot switch models or register agents. Defaults are provisional, not measured optima: Luna Light `gpt-6-luna` none; Luna medium; scout high; Terra `gpt-6.1-terra` medium; Sol `gpt-6.2-sol` high; Astra `gpt-6.2-astra` high. Use installed roles or supported explicit overrides. Inspect actual tools for spawn, follow-up, wait, status, interrupt and close; never invent arguments. On rejection, choose cheapest adequate supported model/effort (Light low if none unsupported), report substitutions, avoid repeated probes or silent premium upgrades. Without native follow-up/compaction/interruption, use safe serial execution or a fresh handoff. Read-only/write scopes are behavioral, not sandbox ACLs. No uncontrolled nested delegation; Sol's evidence/advice requests are bounded. Do not impose delegation percentage targets.
+
+Use precise evidence instead of redoing routine Luna work at Terra or requesting premium review of ordinary changes. Valid evidence may unblock dependents before an asynchronous supervisor review; unverified results stay provisional. Record measured usage/time only when exposed; do not invent prices, quota conversions or telemetry. No global/per-model budget, reserve or exhaustion machinery. User constraints and actual approvals still apply.
