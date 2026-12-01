@@ -1,5 +1,7 @@
 # Test design and verification
 
+Sections: [Risk and ownership](#1-risk-and-ownership) | [Specification-first method](#2-specification-first-method) | [Evidence boundaries](#3-evidence-boundaries-not-a-numerical-score) | [Techniques](#4-test-technique-selection) | [Anti-patterns](#5-anti-patterns-and-stronger-alternatives) | [Acceptance](#6-protect-acceptance-and-report) | [Evidence binding](#7-evidence-binding-and-freshness).
+
 Optimize confidence in required behavior per unit of cost, not number of assertions or percentage coverage. Never replace an actual acceptance requirement with a weak proxy just because it is cheaper.
 
 ## 1. Risk and ownership
@@ -60,10 +62,10 @@ Select evidence per requirement, not a fixed tier for every test. More E0/E1 ass
 
 Apply the same risk/independence and evidence-boundary rules to early tracked artifact acceptance, scoped to its declared use. An accepted interface/schema is not proof of working integration or producer-task completion. Record exact consumed versions and revalidate affected evidence after invalidation or incompatible updates (see the artifact section of `protocol.md`).
 
-Implementor may change its own local tests if correcting a demonstrable error; never weaken assertions or delete failures to obtain green. Shared acceptance criteria and independently authored tests have a designated owner. Implementor proposes correction with specification evidence; independent owner or Terra validates and authorizes before modification, record rationale/version. The user alone authorizes reduced requirements. Prevent racing writes and preserve baseline evidence. Verification is complete only when required criteria have actual evidence at the right boundary. An integration task rechecks all affected contracts and cross-component behavior; task-local success is insufficient. Submit evidence against the exact implementation revision and criterion; Terra adjudicates acceptance without routinely rerunning tests. An implementation submission enters SUBMITTED, with VERIFYING used during additional active acceptance checks. Only root Terra marks DONE or reopens it, after considering required independent verification, valid dependencies and approvals (see task lifecycle in `protocol.md`). Missing or failed required evidence never becomes PASS by supervisor opinion. A subsequent change to the submitted revision requires affected evidence to be revalidated.
+Implementor may change its own local tests if correcting a demonstrable error; never weaken assertions or delete failures to obtain green. Shared acceptance criteria and independently authored tests have a designated owner. Implementor proposes correction with specification evidence; independent owner or Terra validates and authorizes before modification, record rationale/version. The user alone authorizes reduced requirements. Prevent racing writes and preserve baseline evidence. Verification is complete only when required criteria have actual evidence at the right boundary. An integration task rechecks all affected contracts and cross-component behavior; task-local success is insufficient. Submit bound evidence against the actual tested implementation snapshot, criterion and relevant conditions (section 7); Terra adjudicates acceptance without routinely rerunning tests. An implementation submission enters SUBMITTED, with VERIFYING used during additional active acceptance checks. Only root Terra marks DONE or reopens it, after considering required independent verification, valid dependencies and approvals (see task lifecycle in `protocol.md`). Missing or failed required evidence never becomes PASS by supervisor opinion. Before publication, task acceptance and final integration/delivery, confirm evidence still applies to the intended candidate, including changes outside tracked interfaces. A material subsequent change requires affected evidence to be revalidated; preserve sufficient unaffected evidence.
 
 ```
-Criterion | required boundary | command/observation | PASS/FAIL/NOT_RUN/PARTIAL | evidence path
+Criterion/revision | required boundary | bound evidence ID or inline binding | PASS/FAIL/NOT_RUN/PARTIAL | evidence path
 ...
 Plausible defects checked (actual tests or clearly labeled analysis)
 Independent reviewer/test owner (if actually used)
@@ -71,3 +73,43 @@ Unverified requirements / reason / next check
 ```
 
 Report passing tests only if actually executed. Distinguish static review, predicted detection and executed mutation testing. Do not fabricate coverage, costs, or runtime observations. Stop redundant verification once evidence is adequate; increase depth when defects would be expensive or consequential. Route unresolved failures through the escalation pipeline.
+
+## 7. Evidence binding and freshness
+
+Invariant: evidence establishes acceptance only for the implementation and relevant conditions actually observed. A test result and its applicability to a target are separate. Every required acceptance claim (including early artifact publication, proofs, analyses and final integration) must identify its criterion/version, actual tested subject, relevant inputs/conditions, method, observed result and verifier. Use one record per independently reusable observation/criterion; share snapshot/log references across checks. Do not force a separate model turn or permanent record for every local test. If several criteria share a run, cite the common log and subject from each criterion. The observation must actually support each one.
+
+### Capture proportionate to risk
+
+- Routine isolated work: use a known local task/attempt + candidate revision or controlled scope generation, relevant input/condition identities, actual command/observation and result. Use this lightweight identity only when the tested contents and intervening changes are known; a task ID or timestamp alone is not a snapshot. Record explicit absence of relevant inputs/environment factors rather than inventing them. No forced commit/hash for every check.
+- Substantial, shared, independently verified, or likely-to-change work: use stable revision(s), immutable snapshot or scoped content manifest/digest where practical. Include relevant implementation helpers, transitive dependencies, build outputs actually exercised, tests/oracles, lockfiles, configuration, fixtures, runtime/platform, flags, seeds or external state as required. A Git HEAD alone omits dirty/untracked/generated content; use the actual tested worktree state or a confirmed isolated clean revision. Do not assume compiled artifacts match source without checking their provenance.
+- High-risk or concurrent integration: isolate/pin the tested candidate and relevant environment, or coordinate safe write exclusion for the relevant test interval. Capture identity before execution and confirm stability through completion; a pre/post matching hash alone cannot rule out concurrent change-and-revert. If stability, scope or runtime cannot be established, preserve the observed result but label applicability UNKNOWN and block the affected gate pending sufficient evidence. Never store credentials or raw sensitive configuration; use non-secret identifiers or authorized sanitized fingerprints. Do not hash secrets as a shortcut.
+
+Compact example (illustrative only; identifiers are not real results):
+
+```yaml
+schema_version: 1
+id: E017
+task: T03
+attempt: a1
+criterion: {id: T03/authenticated-requests, version: '1'}
+subject: {'repo:backend': 'rev:S17', 'repo:frontend': 'rev:F4'}
+inputs: {auth.contract: '2'}
+environment: {'env:node': '22.14.0', 'env:fixture': 'fixture-3'}
+method: {'test:integration': 'digest:suite-8', 'config:runner': 'rev:R2'}
+command: npm run test:integration
+result: PASS
+verifier: luna-3
+observation: logs/integration-a1.txt#auth
+stability: confirmed
+coverage: conservative
+```
+
+The optional `../assets/evidence.schema.json` defines normalized records for eventual machine ingestion; compact prose/inline equivalent suffices in V1.0.2. Subject/method/environment keys identify stable resource scopes, values identify actual observed snapshots/conditions (e.g. revisions, digests, controlled monotonic generations). Use `unknown` explicitly when identity is missing; never match unknown to unknown for acceptance. Inputs bind logical artifact IDs to exact versions. Empty maps mean no relevant bindings in that category, not unchecked data. `scoped` coverage requires a defensible dependency scope, `conservative` widens uncertain dependency scope (e.g. whole relevant worktree); if coverage cannot be made sufficient, mark `unknown`. Use optional `valid_until` for a justified time-dependent validity limit; otherwise track relevant external state and recheck when necessary. Verify actor identity/independence from assignment history, not self-asserted flags. Schema validity alone is not evidence quality, identity or approval.
+
+### Applicability and economical reuse
+
+At each relevant change and before publication/DONE/final acceptance, compare criterion revision, subject scope snapshots, exact inputs, relevant environment/method and required evidence boundary/independence to the intended candidate. VALID means the original sufficient observation applies, STALE means a relevant binding or validity condition has changed, UNKNOWN means applicability is unresolved; these labels are per target. A historical PASS is unchanged even when its applicability is STALE. Never silently overwrite its subject or promote an unrun check. Invalidated artifacts, outdated tests, changed or weakened criteria, missing independence and uncertain freshness cannot satisfy required gates.
+
+If identities match and no relevant uncontrolled mutation/expiry occurred, reuse sufficient evidence without rerunning. If some identity differs, use a narrowly scoped impact check only when it can establish irrelevance or compatibility for the actual criterion and risk; record evidence ID, target bindings, rationale, supporting evidence and authorized adjudicator. This does not create a new executed test or override a required fresh independent/runtime check. Re-run only affected checks if applicability is lost or uncertain; broaden to the relevant integration suite when scope/impact is unclear or high-risk correctness depends on it. Use current real integration inputs; stale/mocked results cannot prove final behavior. Prefer one shared sufficient rerun for multiple affected gates on the same candidate, not repeated supervisor tests. Retain historical evidence for diagnosis; preserve valid evidence for independent unchanged scopes. Terra adjudicates and owns task acceptance/reopening, while authorized Luna may publish routine scoped artifacts under the same binding rules.
+
+Example: T03 integration passed on backend S17/frontend F4 with auth.contract@2. A helper changes backend to S18 without changing the contract. E017 remains a PASS for S17 but is stale/unknown for S18 until impact is established or relevant integration tests rerun. If tests only cover a different demonstrably disjoint component, those results remain applicable. After new evidence, reconcile impacted T03/T01 acceptance, derived artifacts and final integrated delivery; do not rerun all unrelated tests. An accepted immutable schema can still be valid even when database runtime evidence becomes stale.
