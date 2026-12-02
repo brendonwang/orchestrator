@@ -1,0 +1,110 @@
+[
+  {
+    "tag": "v1.0.0",
+    "source_archive": "orchestrator-codex-v1.0.zip",
+    "sha256": "201b56add15c7bdf7eab3023adeeae858682675dfa37f5df82d203be17722cac",
+    "commit": "990402648754d21332cf184709ccdb046ac29700",
+    "reconstructed_layout": false,
+    "recovered_date_utc": "2026-12-01T01:36:42Z",
+    "label": "Initial Codex release"
+  },
+  {
+    "tag": "v1.0.0-compact",
+    "source_archive": "orchestrator-codex-v1.0-compact.zip",
+    "sha256": "2041a757c9744798d80f2e137e69569237ee73a2f306a4d76ecbca688ac26859",
+    "commit": "d76e3ba6d392b4015cc810783498608bff237818",
+    "reconstructed_layout": false,
+    "recovered_date_utc": "2026-12-01T01:40:48Z",
+    "label": "Compact Codex release variant"
+  },
+  {
+    "tag": "v1.0.1",
+    "source_archive": "skill(20261201-014540).zip",
+    "sha256": "735f3ed0852ac97ab5fa247a56718af026f0b1500b109562ee9f35e0f3150722",
+    "commit": "7dc29051c79a871fe6cbc87e0e93154ed01115e7",
+    "reconstructed_layout": true,
+    "recovered_date_utc": "2026-12-01T01:45:40Z",
+    "label": "Cross-host native skill"
+  },
+  {
+    "tag": "snapshot-v1.0.2-20261201-015012",
+    "source_archive": "skill(20261201-015012).zip",
+    "sha256": "7bcbaccd21bfec5ebe297ba46035506ab52a7173457c4966ec8257f2836f98d6",
+    "commit": "572443a84981a098c92eea67a977a3be25ea6c02",
+    "reconstructed_layout": true,
+    "recovered_date_utc": "2026-12-01T01:50:12Z",
+    "label": "Marginal decomposition"
+  },
+  {
+    "tag": "snapshot-v1.0.2-20261201-015241",
+    "source_archive": "skill(20261201-015241).zip",
+    "sha256": "576e6b27c3f9eb7f83831ba8c7edda1d5dff84bf5b8253845601bc76ef3f842c",
+    "commit": "064267b78142923ead5ca2c7097829f41c99223c",
+    "reconstructed_layout": true,
+    "recovered_date_utc": "2026-12-01T01:52:41Z",
+    "label": "Routing and handoff refinements"
+  },
+  {
+    "tag": "snapshot-v1.0.2-20261201-015436",
+    "source_archive": "skill(20261201-015436).zip",
+    "sha256": "75c593aecaf8218f4d6a3fdbbd7877c4e9903b403a686f7828b41bf8023f25d0",
+    "commit": "b1d65457124b5e22dbde14766298e25d342d05e8",
+    "reconstructed_layout": true,
+    "recovered_date_utc": "2026-12-01T01:54:36Z",
+    "label": "Feasibility and optional-work admission"
+  },
+  {
+    "tag": "snapshot-v1.0.2-20261201-021628",
+    "source_archive": "orchestrator (1).zip",
+    "sha256": "5204751f4d62a5d593e0cc78a3c227e06061187f3a2f75f5727b6dbf220b4fe9",
+    "commit": "dcfcde2f72873aeced10e19dcad845f0791390ec",
+    "reconstructed_layout": false,
+    "recovered_date_utc": "2026-12-01T02:16:27Z",
+    "label": "Artifact-level dependency gates"
+  },
+  {
+    "tag": "snapshot-v1.0.2-20261201-022330",
+    "source_archive": "skill(20261201-022330).zip",
+    "sha256": "120a56e75399eb05dcbc95a1337bb0e7ab5dd20df1cc0746e83a67f1b28fd124",
+    "commit": "41586c457671c94784b02544d7968fe63f9c68a6",
+    "reconstructed_layout": true,
+    "recovered_date_utc": "2026-12-01T02:23:29Z",
+    "label": "Execution and acceptance lifecycle"
+  },
+  {
+    "tag": "snapshot-v1.0.2-20261201-030556",
+    "source_archive": "skill(20261201-030556).zip",
+    "sha256": "3c8e9e181386e9580788630a471650d08c5d5c8fa41648ae765ab7c0559390d9",
+    "commit": "204ec8e5897d9b9e06f9d733358277d5c1bdabe3",
+    "reconstructed_layout": true,
+    "recovered_date_utc": "2026-12-01T03:05:56Z",
+    "label": "Evidence binding and schema"
+  },
+  {
+    "tag": "snapshot-v1.0.2-20261201-031510",
+    "source_archive": "skill(20261201-031510).zip",
+    "sha256": "102a74a13d312090afefb8193ccb2a1129d2649d2723349c5c8c5872f8d82ff9",
+    "commit": "a420adf392a4b15111b17ff375fab1a0eade3635",
+    "reconstructed_layout": true,
+    "recovered_date_utc": "2026-12-01T03:15:09Z",
+    "label": "Verification role independence"
+  },
+  {
+    "tag": "v1.0.2",
+    "source_archive": "orchestrator.zip",
+    "sha256": "a395873a11a7879f0015c4a8abb5d4cd745a145907b48968a2ef9eed472eefbe",
+    "commit": "2754d3a4afc57865dfdc1f04114161c55bcb9081",
+    "reconstructed_layout": false,
+    "recovered_date_utc": "2026-12-01T03:18:55Z",
+    "label": "Publication reconciliation and context layers"
+  },
+  {
+    "tag": "v1.0.3",
+    "source_archive": "orchestrator-v1.0.3.zip",
+    "sha256": "ab6bdefd70c0b24f7949ad6e07db010abb2abc533994e815c82ec4ee67b0662e",
+    "commit": "58820e09cb4e853f3a990e9e8a01ff245661d255",
+    "reconstructed_layout": false,
+    "recovered_date_utc": "2026-12-02T03:02:56Z",
+    "label": "Operational delegation with Luna Ops"
+  }
+]
