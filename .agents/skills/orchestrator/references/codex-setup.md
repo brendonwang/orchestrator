@@ -4,9 +4,9 @@ This release is instruction-driven. It uses native Codex subagents, not an App S
 
 ## Install
 
-**Repository-local:** Copy the complete `orchestrator/` skill directory to `.agents/skills/orchestrator/`. Copy the six TOML files in its `assets/codex/agents/` into `.codex/agents/`. Start Codex in the trusted repository. Preserve any existing skill, agent or config by backing it up and reviewing conflicts first.
+**Repository-local:** Copy the complete `orchestrator/` skill directory to `.agents/skills/orchestrator/`. Copy the seven TOML files in its `assets/codex/agents/` into `.codex/agents/`. Start Codex in the trusted repository. Preserve any existing skill, agent or config by backing it up and reviewing conflicts first.
 
-**Personal:** Copy the complete `orchestrator/` skill to `~/.agents/skills/orchestrator/`; copy the six TOML files to `~/.codex/agents/`. Use the repository-local approach if you want project-only defaults. These are the documented default locations; if your installation uses another configuration root, follow its native settings. Avoid duplicate skill names at both scopes.
+**Personal:** Copy the complete `orchestrator/` skill to `~/.agents/skills/orchestrator/`; copy the seven TOML files to `~/.codex/agents/`. Use the repository-local approach if you want project-only defaults. These are the documented default locations; if your installation uses another configuration root, follow its native settings. Avoid duplicate skill names at both scopes.
 
 The dual-host overlay archive includes the Codex repository-local paths; unpack into a temporary directory and copy the `.agents/skills/orchestrator/` and `.codex/agents/` folders after inspecting conflicts. It does not contain a live `.codex/config.toml`. `assets/codex/config.example.toml` is optional; merge its fields only if desired. No permission or provider settings are changed.
 
@@ -29,8 +29,9 @@ For strict cost minimization add `lambda=0`; for a different time preference, su
 1. Run `codex --version`. Use `/model` or, on versions that support it, `codex debug models` to check availability of the four configured model IDs and efforts. API catalog inclusion does not guarantee account/client access. If `none` is unsupported for Luna Light, edit that one TOML to `low`; verify substitutions explicitly. If Terra is unavailable, select an authorized root model and note that it is playing the logical role.
 2. Restart Codex if skill/agent changes are not detected. Confirm `$orchestrator` appears in the skill selector; ask the primary to identify available custom agent roles and native tools, without spawning a probe for each role. If custom roles are absent, check directory locations and repository trust settings; do not turn off safety controls.
 3. Run a tiny read-only smoke assignment, e.g. `$orchestrator Use one luna_scout to identify this repository's test command, citing its file. Return without modifying files.` Inspect `/subagents` or native activity for the actual role and result; a model's claimed invocation alone is not enough.
-4. Run a small disposable fixture with two independent tasks plus one integration check. Confirm separate write scopes, actual test-first behavior, fresh independent context when requested, successful follow-up/reuse, and final test outcomes. Inspect actual native calls, not just the root's summary.
-5. Test Sol-to-Luna/Astra routing only when needed or via a bounded evaluation. If nested calls or direct peer messaging are unavailable, the root relays the request. Do not increase permissions just to make routing work.
+4. Check one bounded Luna Ops task using `luna_ops` with an authorized tool and compact evidence. For GUI work, confirm the worker can access the required session/tools; otherwise use a capable authorized Luna or minimal root fallback. Do not add permissions just to enable delegation.
+5. Run a small disposable fixture with two independent tasks plus one integration check. Confirm separate write scopes, actual test-first behavior, fresh independent context when requested, successful follow-up/reuse, and final test outcomes. Inspect actual native calls, not just the root's summary.
+6. Test Sol-to-Luna/Astra routing only when needed or via a bounded evaluation. If nested calls or direct peer messaging are unavailable, the root relays the request. Do not increase permissions just to make routing work.
 
 ## Limits
 

@@ -2,6 +2,19 @@
 
 Recovered v1.0.x releases, newest first.
 
+# Orchestrator v1.0.3 — operational delegation
+
+## Highlights
+- Adds Luna Ops as a tool-capable, low-effort operational execution tier for Codex and Claude Code.
+- Delegates repeated browser/GUI actions, screenshots, noisy logs and multi-step setup as cohesive jobs instead of routing each click through Terra.
+- Accounts for total marginal execution cost, future root-context cost, handoff cost and elapsed time when choosing direct execution versus delegation.
+- Retains Luna Light as a tool-disabled classification tier; prefers authorized deterministic CLI/API paths and compact state summaries where practical.
+- Keeps verbose observations in worker context/evidence artifacts and returns compact verified outcomes to Terra.
+
+## Compatibility and limits
+Existing acceptance, ownership and evidence policies remain unchanged. Actual tool and session access depends on the host; use authorized fallbacks. No automatic scheduler or dashboard is introduced. See `ORCHESTRATOR-README.md` for the native installation and operational delegation guidance.
+
+
 # Orchestrator v1.0.2 — stronger coordination and acceptance semantics
 
 ## Highlights
