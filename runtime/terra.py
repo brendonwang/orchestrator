@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import os
+import signal
 import hashlib
 import json
 from pathlib import Path
@@ -55,7 +58,7 @@ def strict_json(raw):
     return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant)
 
 
-def normalize_decision(response, max_tasks, validate_plan):
+def normalize_decision(response, max_tasks, validate_plan, repository=None):
     if not isinstance(response, dict) or set(response) != {"decision", "rationale", "tasks"}:
         raise PlanningError("expected exactly decision, rationale, tasks")
     rationale = response["rationale"]
@@ -73,7 +76,7 @@ def normalize_decision(response, max_tasks, validate_plan):
     if not 1 <= len(tasks) <= max_tasks:
         raise PlanningError(f"expected 1 to {max_tasks} tasks")
     for task in tasks:
-        if not isinstance(task, dict) or set(task) != TASK_FIELDS:
+        if not isinstance(task, dict) or set(task) != (TASK_FIELDS | {'mode'} if repository else TASK_FIELDS):
             raise PlanningError("unexpected or missing task fields")
         for key, limit in (("id", 80), ("artifact", 240), ("objective", 30000)):
             value = task[key]
@@ -86,14 +89,17 @@ def normalize_decision(response, max_tasks, validate_plan):
         criterion = task["contains"]
         if criterion is not None and (not isinstance(criterion, str) or not criterion.strip() or len(criterion) > 500):
             raise PlanningError("contains must be null or a nonempty literal of at most 500 characters")
+    if repository and (any(t['mode'] not in ('patch','file') for t in tasks) or not any(t['mode']=='patch' for t in tasks)):
+        raise PlanningError('repository plan must include at least one patch task')
     plan = {"tasks": tasks}
     validated = validate_plan(plan)
     return {"tasks": list(validated.values())}
 
 
-def planning_prompt(objective, max_tasks, feedback=None):
+def planning_prompt(objective, max_tasks, feedback=None, repository=None):
+    capabilities = ("Repository mode: workers receive isolated pinned Git checkouts in repo/. Each task declares mode=patch (edit files under repo/; runtime generates a single binary Git patch artifact) or mode=file (produce one regular file). Patch tasks receive all transitive accepted dependency patches applied in dependency order. Final integration applies all accepted patches and operator-authorized checks; conflicts fail closed. Do not promise tests that are not configured. At least one patch task is required. Minimize overlapping edits and describe precise write boundaries. Base commit: " + repository['commit']) if repository else ("Each task runs in an isolated directory, produces one regular file, and receives direct dependency artifacts under inputs/<task-id>/<artifact>. No repository checkout unless explicitly provided. Recovery may add prerequisites or invalidate upstream revisions. If infeasible, return unsupported with a rationale. A single self-contained source file or report can be feasible; modifying an existing repository is not.")
     prompt = f"""You are Terra, Orchestrator's strategic coordinator. Plan only; never implement, call other agents, or modify files. Minimize unnecessary delegation and handoffs. Use one cohesive task if it suffices, otherwise create a small DAG of independently useful tasks (at most {max_tasks}).
-Runtime capabilities: each task runs in a new isolated directory, produces exactly one regular file at its relative artifact path, and receives only the accepted artifacts of its direct dependencies at inputs/<task-id>/<artifact>. There is no shared repository checkout, multi-file merge, dynamic replanning, or semantic test runner yet. If the objective cannot be fulfilled under these constraints, return decision=unsupported, a precise rationale, and an empty task list. Do not claim unsupported capabilities. A single self-contained source file or report can be feasible; modifying an existing repository is not.
+Runtime capabilities: {capabilities}
 For execute, specify unique ASCII IDs (letters, numbers, hyphens, underscores), relative safe artifact paths, actual task dependencies, self-contained objectives that explain inputs and observable acceptance requirements, a literal contains check only if meaningful (otherwise null), and 1-3 max_attempts. Include a final synthesis task only if needed; it must directly depend on every artifact it needs. Do not insert needless architecture tasks. Never invent external access, completed work, or test results. The rationale should explain the decomposition and limitations. Return only the structured decision.
 User objective (JSON string): {json.dumps(objective, ensure_ascii=False)}"""
     if feedback:
@@ -120,22 +126,29 @@ class CodexPlanner:
 
     def __init__(self, model=None, timeout=180, executable="codex"):
         self.model, self.timeout, self.executable = model, timeout, executable
+        self.schema = SCHEMA
 
     async def propose(self, prompt, objective, folder):
+        await self.request(prompt, self.schema, folder)
+
+    async def request(self, prompt, response_schema, folder):
         schema = folder / "schema.json"
-        write_json(schema, SCHEMA)
+        write_json(schema, response_schema)
         args = [self.executable, "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only",
                 "--output-schema", str(schema.resolve()), "--output-last-message", str((folder / "response.json").resolve())]
         if self.model:
             args += ["-m", self.model]
         args += ["-"]
         with (folder / "trace.jsonl").open("wb") as out, (folder / "stderr.log").open("wb") as err:
-            process = await asyncio.create_subprocess_exec(*args, cwd=folder, stdin=asyncio.subprocess.PIPE, stdout=out, stderr=err)
+            process = await asyncio.create_subprocess_exec(*args, cwd=folder, stdin=asyncio.subprocess.PIPE, stdout=out, stderr=err, start_new_session=os.name=='posix')
             try:
                 await asyncio.wait_for(process.communicate(prompt.encode("utf-8")), self.timeout)
             except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
                 if process.returncode is None:
-                    process.kill()
+                    try:
+                        if os.name=='posix': os.killpg(process.pid,signal.SIGKILL)
+                        else: process.kill()
+                    except ProcessLookupError: pass
                 await process.wait()
                 if isinstance(exc, asyncio.TimeoutError):
                     raise PlanningError("Terra planning timed out; see planning trace") from exc
@@ -144,23 +157,32 @@ class CodexPlanner:
             raise PlanningError(f"Terra Codex exited with status {process.returncode}; see planning trace")
 
 
-async def create_plan(objective, folder, planner, validate_plan, max_tasks=12, max_attempts=2):
+async def create_plan(objective, folder, planner, validate_plan, max_tasks=12, max_attempts=2, *, reviewer=None, repository=None):
     if not isinstance(objective, str) or not objective.strip() or len(objective) > 30000:
         raise PlanningError("objective must be nonempty and at most 30000 characters")
     if type(max_tasks) is not int or not 1 <= max_tasks <= 64:
         raise PlanningError("max_tasks must be 1 to 64")
     if type(max_attempts) is not int or not 1 <= max_attempts <= 4:
         raise PlanningError("planning attempts must be 1 to 4")
+    if repository:
+        if not isinstance(planner,CodexPlanner): raise PlanningError('repository planning requires Codex; use a manual patch plan for offline fixtures')
+        planner.schema=copy.deepcopy(SCHEMA)
+        spec=planner.schema['properties']['tasks']['items']
+        spec['properties']['mode']={'type':'string','enum':['patch','file']}
+        spec['required'].append('mode')
     folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=False)
     request = {"objective": objective, "backend": planner.name, "model": planner.model,
                "max_tasks": max_tasks, "max_attempts": max_attempts}
     write_json(folder / "request.json", request)
+    requirements = await reviewer.extract(objective, folder / "requirements") if reviewer else None
     feedback = None
     for number in range(1, max_attempts + 1):
         attempt = folder / f"attempt-{number}"
         attempt.mkdir()
-        prompt = planning_prompt(objective, max_tasks, feedback)
+        prompt = planning_prompt(objective, max_tasks, feedback, repository)
+        if requirements is not None:
+            prompt += "\nIndependent original requirements: " + json.dumps(requirements)
         (attempt / "prompt.txt").write_text(prompt, encoding="utf-8")
         try:
             await planner.propose(prompt, objective, attempt)
@@ -173,7 +195,20 @@ async def create_plan(objective, folder, planner, validate_plan, max_tasks=12, m
                 raise PlanningError("missing regular planner response")
             with path.open("rb") as f:
                 response = strict_json(f.read(MAX_RESPONSE_BYTES + 1))
-            plan = normalize_decision(response, max_tasks, validate_plan)
+            plan = normalize_decision(response, max_tasks, validate_plan, repository)
+            if reviewer is not None:
+                from objective import plan_rejection
+                review = await reviewer.plan(objective, requirements, plan, attempt / "objective-review")
+                rejection = plan_rejection(review)
+                if rejection:
+                    # Before a plan is accepted, append independently identified omissions; never delete requirements.
+                    for omission in review["omissions"]:
+                        if not any(r["requirement"] == omission["requirement"] and r["source_quote"] == omission["source_quote"] for r in requirements):
+                            if len(requirements) >= 32:
+                                raise PlanningError("Requirement ledger limit exceeded")
+                            requirements.append({"id": f"R{len(requirements) + 1}", **omission})
+                    write_json(folder / "requirement-ledger.json", requirements)
+                    raise PlanningError("Independent review rejected plan: " + rejection)
         except UnsupportedObjective as exc:
             write_json(attempt / "validation.json", {"status": "unsupported", "error": str(exc)})
             raise
@@ -185,6 +220,10 @@ async def create_plan(objective, folder, planner, validate_plan, max_tasks=12, m
         write_json(folder / "plan.json", plan)
         record = {**request, "attempts": number, "rationale": response["rationale"],
                   "plan_sha256": hashlib.sha256((folder / "plan.json").read_bytes()).hexdigest()}
+        if requirements is not None:
+            record["requirements"] = requirements
+            record["plan_review"] = review
+            write_json(folder / "requirement-ledger.json", requirements)
         write_json(folder / "decision.json", record)
         return plan, record
     raise PlanningError(f"Terra did not produce a valid plan after {max_attempts} attempts: {feedback}")

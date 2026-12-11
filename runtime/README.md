@@ -1,65 +1,76 @@
-# Orchestrator Runtime — v1.1 development preview
+# Orchestrator runtime — v1.1 development preview
 
-This additive prototype separates mechanical scheduling from agent reasoning. The existing native skill remains unchanged. Python 3.11+; no third-party dependencies.
+Local-first Python 3.11+ runtime. POSIX (Linux/macOS), Python standard library, Git for repository mode, and an authenticated Codex CLI for model-backed execution. Mock mode uses deterministic fixtures, not AI. Existing Skill files are separate and unchanged.
 
-## Quick start: natural-language objectives with Terra
-
-From this directory, with an installed and authenticated Codex CLI:
+## Usage
 
 ```sh
-python orchestrator.py plan "Write a self-contained Python script that sorts a CSV" --plan-dir ./csv-plan
-python orchestrator.py start "Write a self-contained Python script that sorts a CSV" --run-dir ./csv-run --workers 2
+python orchestrator.py start "Write a self-contained Python CSV analyzer" --run-dir ./csv-run --workers 2
+python orchestrator.py plan "Write a self-contained report" --plan-dir ./plan
+python orchestrator.py run example.json --run-dir ./demo --backend mock
 python orchestrator.py status ./csv-run
+python orchestrator.py report ./csv-run
+python orchestrator.py resume ./csv-run
 ```
 
-`plan` invokes Terra only and saves the validated task plan for inspection. `start` invokes Terra and then runs the scheduler automatically. Both default to the real Codex backend; pass `--backend mock` explicitly for a deterministic single-task fixture without AI calls. Choose different authorized models with `--terra-model MODEL` and (for `start`) `--model MODEL`. The planner defaults to at most 12 tasks, 2 planning attempts, and a 180-second timeout per call; override these using `--max-tasks`, `--planning-attempts`, and `--planning-timeout`. All output directories must be new.
+`start` defaults to Codex; `run` defaults to mock. `--terra-model`, `--model`, `--reviewer-model`, `--sol-model` and `--second-reviewer-model` accept authorized model IDs. Initial planning, independent requirement extraction and coverage review, event-triggered recovery, and independent objective review are separate from scheduling. Terra can retry, revise, replace failed specifications, abandon, or invalidate accepted upstream revisions implicated in a single failure. The runtime cancels only impacted active attempts and recomputes their dependency closure. Independent tasks continue. Recovery rounds and task counts are bounded.
 
-Terra runs Codex in read-only mode with `--output-schema` and `--output-last-message`, so planning does not require an implementation agent. The structured decision is checked for exact fields, safe paths, bounded retries, unique IDs, existing dependencies, and cycles. Invalid output can be repaired within the planning attempt limit; a declared unsupported objective or backend failure stops immediately. No workers are dispatched until the complete plan passes validation. The model is instructed to avoid unnecessary decomposition and reject objectives that exceed the current single-file-per-task artifact model, but this is not a guarantee of semantic adequacy.
+For a straightforward, explicitly scoped task, `start ... --direct --artifact result.py` bypasses Terra decomposition and plan review; original requirements and final objective review still apply. This is an explicit route, not a learned optimizer.
 
-The planning directory (`--plan-dir` for preview; `<run-dir>/planning` for start) stores:
-
-- `request.json`: original objective and planner configuration.
-- `attempt-N/`: prompt, raw response, CLI trace, stderr, and validation outcome (as available).
-- `plan.json`: validated scheduler-compatible plan, present only after successful planning.
-- `decision.json`: rationale, attempt count, planner identity/configuration, and SHA-256 of the plan.
-
-An automatic run also records a `run.planned` event in its SQLite journal. Failed planning leaves the logs but no scheduler database; inspect the planning directory rather than `status` in that case. Planning logs may contain sensitive user objectives; keep run directories private. Model overrides are optional and default to the host's configured model, not an assumed Terra-specific model entitlement.
-
-To inspect a plan before executing it, pass the saved plan to the original manual command:
+## Repository execution
 
 ```sh
-python orchestrator.py run csv-plan/plan.json --run-dir ./reviewed-run --backend codex --workers 2
+python orchestrator.py start "Implement the requested feature" --repo /path/to/repo --run-dir ./feature-run
 ```
 
-## Manual-plan and scheduler demo
+`--repo` pins committed HEAD into a private clone. Uncommitted source changes are not included. Repository-aware Terra plans use `mode: "patch"` for tasks editing `repo/` in isolated checkouts, and `mode: "file"` for standalone outputs. Patch workers must not commit; the runtime stages their changes and generates a binary Git patch. Dependency patches are applied in topological order. A final clean checkout integrates accepted patches and runs configured integration checks. Conflicts or failed checks prevent successful integration. The original repository is not modified. Apply the resulting integrated patch manually only after inspecting the report and reviewing changes. No automatic conflict resolution or shared Git worktrees; the implementation uses separate Git clones.
 
-From this directory:
+Manual plan example:
+
+```json
+{"tasks":[{"id":"feature","objective":"Edit repo/ to implement the feature","artifact":"feature.patch","mode":"patch","depends_on":[],"max_attempts":2,"resources":["shared-fixture"]}]}
+```
+
+## Executable verification
+
+Operator-authored check configuration example (`checks.json`):
+
+```json
+{"tasks":{"*": [{"argv":["python3","-m","unittest","discover"],"timeout":120}]},"integration":[{"argv":["python3","-m","unittest","discover"],"timeout":120}]}
+```
+
+Use `--checks checks.json --allow-local-tests --strict-checks`. Configure commands for the actual deliverables and independent tests, not merely superficial checks. `*` is the fallback task check list; specific IDs override it. File tasks run checks in the attempt workspace; patch tasks and integration run checks in their repository checkout. `integration` requires repository mode. The strict policy refuses to dispatch initial tasks without configured checks (patch tasks may rely on configured integration checks). In a Codex objective-reviewed strict run, a separate read-only review must also approve the configured tests as adequate before dispatch. For executable-code and repository objectives, semantic success requires recorded executable checks (including integration checks for repository runs); a model reviewing source text alone cannot grant it. All commands are fixed by the operator; models cannot authorize new commands. Test exit codes, bounded failure diagnostics, contract/artifact hashes, input revision bindings, and environment metadata are saved. Checks must not modify the accepted candidate or dependency inputs.
+
+**Security:** `--allow-local-tests` explicitly authorizes executing code with your local user permissions. Use a trusted repository and commands or run in an externally enforced sandbox/container. Separate checkouts and directories are not a security boundary. Never use untrusted generated tests without reviewing them. A second objective-review model can veto the first (`--second-reviewer-model`); model review cannot prove semantic correctness, and weak tests can still miss bugs. Bounded untrusted worker/artifact text is labeled as data in prompts; runtime state changes, commands, and acceptance checks are validated outside the model. This is not a comprehensive prompt-injection defense.
+
+For independent test design before an implementation run, generate an operator-reviewable proposal:
 
 ```sh
-python orchestrator.py run example.json --run-dir ./demo-run --workers 2
-python orchestrator.py status ./demo-run
+python orchestrator.py design-checks "Write a correct CSV analyzer" ./plan/plan.json --out-dir ./proposed-tests
+```
+
+Inspect `proposed-tests/proposed-checks.json` and the design rationale, edit as needed, and explicitly authorize the selected commands when launching the implementation. The design service never executes its own proposals. Test adequacy review is a bounded model judgment, not a proof of coverage or correctness.
+
+## Durable state and recovery
+
+Each accepted candidate is written under `revisions/<attempt-id>/`, hashed, and committed with exact dependency revision IDs, contract digest and check results. `artifacts/<task-id>/` is a convenience projection; only the active SQLite revision is authoritative. Previously accepted history is retained. `status` rechecks active revisions, projections, inputs, and the final report digest; stale or uncommitted acceptance is not success.
+
+```sh
+python orchestrator.py invalidate ./feature-run producer --reason "Upstream contract was incorrect"
+python orchestrator.py resume ./feature-run --allow-local-tests
+python orchestrator.py amend ./feature-run revised-plan.json --objective "New requirements" --reason "Approved scope change" --affected producer
+```
+
+`invalidate` and `amend` require an inactive scheduler. `python orchestrator.py pause ./feature-run` requests a cooperative pause: active work settles, new dispatch stops, and the scheduler exits without final acceptance. Inspect status before amending and then resume. Amendments retain existing task IDs, can add tasks, and preserve unchanged work only when the user explicitly scopes affected tasks; changed specifications and their old/new downstream dependency closure are always invalidated. Without explicit scope, a changed objective conservatively invalidates all original tasks. Codex amendments re-extract requirements and review the replacement plan. The previous objective and task history remain in the journal. Amendments are made at a stopped checkpoint, not while workers are active.
+
+`resume` fences interrupted attempt IDs and clears stale resource leases, preserves verified completed tasks, and recomputes missing/corrupt active revisions and their consumers. Interrupted attempts consume their original attempt budgets. Use a new run or explicit invalidation when limits are exhausted. A POSIX run-directory lock prevents concurrent schedulers. Hard process crashes can leave orphan subprocesses; old attempt workspaces are not reused. Opt-in `--resume-workers` only resumes the exact Codex session after a compatible file-task verification failure; it is disabled for patch tasks and tasks with executable checks. Reauthorize local executable checks on resume. Runs created by older previews lack the durable CLI configuration and should be recreated from their original plans.
+
+`--max-dispatches` caps all worker dispatches across retries and invalidations (default 128). `--max-seconds` sets an execution/reporting wall-clock deadline; initial planning has separately bounded calls. `--max-recovery-rounds`, `--semantic-attempts`, `--planning-attempts`, `--planning-timeout` and `--max-tasks` bound semantic recovery and graph growth. `resources` on manual tasks declares exclusive logical resource keys for the single runtime. `--invariants invariants.json` accepts a JSON list of operator constraints propagated to workers, planning and recovery; constraints are not inferred from optional context. Budgets are dispatch/time bounds, not a monetary/token spending guarantee.
+
+## Testing
+
+```sh
 python -m unittest discover -s tests -v
 ```
 
-The default mock backend creates deterministic fixtures, not AI-generated work. For a real execution with an authenticated Codex CLI on PATH:
-
-```sh
-python orchestrator.py run example.json --run-dir ./codex-run --backend codex --workers 2
-```
-
-The example is a scheduling demonstration, not a complete application specification. Supply your own JSON task plan for actual work. A plan contains unique task IDs, objectives, one relative artifact path per task, optional `depends_on`, optional `contains` (UTF-8 substring check), and optional `max_attempts` (default 2). Each dependency must exist and the graph must be acyclic. `--model` optionally overrides the CLI's configured model. A run directory must not exist before launch.
-
-## Runtime contract
-
-- SQLite WAL persists task state and an append-only event journal. Each state change and its event are committed together. Attempt IDs reject stale completions. One scheduler owns a newly created run directory.
-- The scheduler executes ready tasks asynchronously, bounded by `--workers`; it reacts to completed futures instead of repeatedly invoking a root model. Failed dependencies block their downstream consumers.
-- Each attempt has its own workspace. Workers receive copies of accepted dependency artifacts under `inputs/<task-id>/`, with digest verification before copying. These are logical read-only inputs, not OS-enforced read-only mounts.
-- The verifier checks the requested artifact exists, rejects symlinks, checks an optional substring, hashes the exact accepted bytes and publishes a separate copy. This is structural evidence only, not semantic correctness.
-- Codex runs via `codex exec --json --skip-git-repo-check --sandbox workspace-write`; traces and stderr are stored per attempt. Worker outputs are not merged into an existing repository. Separate directories are not a security boundary. Only run trusted tasks and use the host's supported sandbox and permissions.
-- The CLI returns 0 only when all tasks are DONE, 1 for failed/blocked/incomplete runs and 2 for input or environment errors.
-
-## Deliberate limitations
-
-This is not a release of the full runtime. Terra can generate the initial graph from an objective, but there is no dynamic replanning, model routing, artifact-level early unlocks, cost optimizer, integration merge, independent verifier, crash recovery, or distributed execution yet. No automatic API calls are made by the mock backend. Codex integration is implemented but not live-tested in the development environment. Interruptions can leave RUNNING rows; inspect them using `status` and create a new run. Timeouts kill the direct child process, not a guaranteed full process tree. Do not expose the run directory to untrusted processes.
-
-Next milestones: live Codex smoke tests, dynamic Terra decisions on semantic events, Git integration, replay/recovery, enforceable verification policies, then benchmark comparisons against the native skill. The planner and scheduler have automated tests including a subprocess fixture for Codex argument and response handling; that fixture is not a live model test.
+Regression and integration tests use deterministic fixtures, actual local Git repositories, and executable subprocesses. The Codex adapter has executable fixtures, not authenticated live-model validation. This remains a preview: actual semantic-review quality, security isolation, provider compatibility, and benchmark efficiency are unverified. No automatic cost optimizer, distributed execution, automatic semantic repair of final-review-only failures, or early artifact publication within an unfinished task.
