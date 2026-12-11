@@ -11,12 +11,15 @@ import sqlite3
 import sys
 import time
 import uuid
+import re
+from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 from terra import CodexPlanner, MockPlanner, create_plan, write_json, PlanningError
 from lifecycle import (WorkerFailure, classify_failure, trace_facts, contract_digest,
                        recovery_proposal, MockLifecycle, SemanticLifecycle, validate_report)
-from objective import ObjectiveReviewer, plan_rejection, validate_final_review
+from objective import (ObjectiveReviewer, plan_rejection, validate_final_review, validate_plan_review,
+                       has_behavioral_evidence, validate_omissions)
 from check_review import design_checks, review_checks
 from durability import (RunLock, atomic_bytes, atomic_json, setup_tables, config_get, config_set,
                         revision, current_inputs, read_revision, invalidate, reconcile, dispatch_count,
@@ -25,7 +28,8 @@ from execution import (validate_checks, execute_checks, kill_process, repo_confi
                        apply_patch, ancestors_order, patch_bytes, commit_inputs, git)
 
 
-TERMINAL = {"DONE", "FAILED", "BLOCKED"}
+TERMINAL = {"DONE", "FAILED", "BLOCKED", "SUPERSEDED"}
+SUCCESS_STATES = {"DONE", "SUPERSEDED"}
 
 
 def validate_plan(plan):
@@ -63,6 +67,8 @@ def validate_plan(plan):
         resources = t.get("resources", [])
         if (not isinstance(resources, list) or len(resources)>16 or any(not isinstance(r,str) or not r or len(r)>100 or not all(c.isascii() and (c.isalnum() or c in "-_.:") for c in r) for r in resources) or len(set(resources))!=len(resources)):
             raise ValueError(f"invalid resource names: {name}")
+        if t.get("verification", "documentary") not in {"behavioral", "documentary", "uncertain"}:
+            raise ValueError(f"invalid verification method: {name}")
         if t.get("mode", "file") not in {"file", "patch"}:
             raise ValueError(f"invalid task mode: {name}")
         if t.get('mode')=='patch' and p.parts[0]=='repo': raise ValueError('patch output must be outside the worker repository')
@@ -83,6 +89,46 @@ def validate_plan(plan):
         visit(name)
     return tasks
 
+
+def active_plan(tasks, retired=()):
+    retired = set(retired)
+    active = {n:t for n,t in tasks.items() if n not in retired}
+    if not active or any(set(t['depends_on']) & retired for t in active.values()):
+        raise ValueError('active graph depends on superseded tasks or is empty')
+    return {'tasks':list(active.values())}
+
+
+def admission(tasks, checks, repository, strict, retired=()):
+    active = active_plan(tasks, retired)['tasks']
+    if not set(checks['tasks']) <= set(tasks)|{'*'}:
+        raise ValueError('checks refer to unknown tasks')
+    if any(t.get('mode')=='patch' for t in active) and not repository:
+        raise ValueError('patch tasks require a pinned repository')
+    if checks['integration'] and not repository:
+        raise ValueError('integration checks require a repository')
+    if strict:
+        missing = [t['id'] for t in active if not checks['tasks'].get(t['id'], checks['tasks'].get('*',[]))
+                   and not (t.get('mode')=='patch' and checks['integration'])]
+        if missing: raise ValueError('strict verification requires trusted checks before dispatch: '+', '.join(missing))
+
+
+def recovery_roots(response, final=False):
+    roots = {n for a in response['actions'] if a['action']=='invalidate_upstream' for n in a['additional_dependencies']}
+    if final:
+        roots |= {a['task_id'] for a in response['actions'] if a['action'] != 'supersede'}
+    return roots
+
+
+def recovery_retired(response):
+    return {a['task_id'] for a in response['actions'] if a['action']=='supersede'}
+
+
+def dependency_closure(old, new, roots):
+    affected = set(roots)
+    while True:
+        more = descendants(old, affected) | descendants(new, affected)
+        if more == affected: return affected
+        affected = more
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -164,27 +210,53 @@ class State:
         row = self.db.execute("SELECT payload FROM events WHERE task_id=? AND kind='attempt.failure' AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE task_id=? AND kind IN ('task.invalidated','attempt.interrupted')),0) ORDER BY seq DESC LIMIT 1", (name,name)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def apply_recovery(self, proposed, changed, abandoned, batch, decision):
-        # Single transaction for all decisions; in-flight tasks and accepted artifacts are untouched.
+    def apply_recovery(self, proposed, changed, abandoned, batch, decision, *, final=False):
+        # One transaction includes invalidation, ordinary repairs and retirement; retain audit history.
         with self.db:
             rows = self.rows()
-            if changed | abandoned != set(batch) or changed & abandoned:
+            old = {n:json.loads(r['spec']) for n,r in rows.items()}
+            targets = changed | abandoned
+            if (not final and targets != set(batch)) or not targets <= set(batch) or changed & abandoned:
                 raise ValueError("recovery batch mismatch")
-            for name in batch:
-                if rows[name]["status"] != "RECOVERING" or rows[name]["attempt_id"] != batch[name]["attempt_id"]:
+            for name in (targets if final else batch):
+                expected = batch[name]
+                if rows[name]['status'] != (expected['status'] if final else 'RECOVERING') or rows[name]['attempt_id'] != expected['attempt_id']:
                     raise ValueError("stale recovery decision")
+            roots = recovery_roots(decision, final)
+            upstream = recovery_roots(decision)
+            if any(rows[n]['status']!='DONE' for n in upstream):
+                raise ValueError('stale upstream repair decision')
+            retired = recovery_retired(decision)
+            active_plan(proposed, retired | {n for n,r in rows.items() if r['status']=='SUPERSEDED'})
+            affected = dependency_closure(old, proposed, roots) - retired - {n for n,r in rows.items() if r['status']=='SUPERSEDED'}
             for name, spec in proposed.items():
                 if name not in rows:
-                    self.db.execute("INSERT INTO tasks(id,spec,status) VALUES(?,?,'WAITING')", (name, json.dumps(spec)))
+                    self.db.execute("INSERT INTO tasks(id,spec,status) VALUES(?,?,'WAITING')", (name,json.dumps(spec)))
                     self.db.execute("INSERT INTO generations(task_id,generation) VALUES(?,1)",(name,))
-                    self.event(name, "task.created", {"origin": "recovery"})
+                    self.event(name,'task.created',{'origin':'recovery'})
+                    continue
+                prev = rows[name]
+                if name in retired or name in affected:
+                    prior = revision(self.db,name)
+                    self.db.execute('DELETE FROM active_revisions WHERE task_id=?',(name,))
+                    self.db.execute('DELETE FROM leases WHERE task_id=?',(name,))
+                    self.db.execute('UPDATE generations SET generation=generation+1 WHERE task_id=?',(name,))
+                    status = 'SUPERSEDED' if name in retired else ('FAILED' if name in abandoned else 'WAITING')
+                    self.db.execute('UPDATE tasks SET spec=?,status=?,attempts=?,attempt_id=NULL,artifact_sha=NULL,detail=? WHERE id=?',
+                                    (json.dumps(spec),status,prev['attempts'] if name in retired else 0,decision['rationale'][:2000],name))
+                    self.event(name,'task.superseded' if name in retired else 'task.invalidated',{'reason':decision['rationale'],'previous_revision':prior['revision_id'] if prior else None,'previous_spec':old[name],'previous_attempts':prev['attempts']})
                 elif name in changed:
-                    self.db.execute("UPDATE tasks SET spec=?,status='WAITING',attempt_id=NULL,artifact_sha=NULL WHERE id=?", (json.dumps(spec), name))
-                    self.event(name, "task.revised", {"spec": spec, "previous_spec": json.loads(rows[name]["spec"]), "previous_attempt": batch[name]["attempt_id"]})
+                    self.db.execute("UPDATE tasks SET spec=?,status='WAITING',attempt_id=NULL,artifact_sha=NULL WHERE id=?", (json.dumps(spec),name))
+                    self.event(name,'task.revised',{'spec':spec,'previous_spec':old[name],'previous_attempt':prev['attempt_id']})
                 elif name in abandoned:
-                    self.db.execute("UPDATE tasks SET status='FAILED' WHERE id=?", (name,))
-                    self.event(name, "task.failed", {"reason": "Terra abandoned recovery"})
-            self.event(None, "recovery.applied", decision)
+                    self.db.execute("UPDATE tasks SET status='FAILED' WHERE id=?",(name,))
+                    self.event(name,'task.failed',{'reason':'Terra abandoned recovery'})
+                elif spec != old[name]:
+                    raise ValueError('recovery attempted unscoped mutation')
+            if roots:
+                self.event(None,'run.invalidated',{'roots':sorted(roots),'affected':sorted(affected),'reason':decision['rationale']})
+            self.event(None,'recovery.applied',decision)
+            config_set(self.db,'report_valid',False)
 
     def close(self):
         self.db.close()
@@ -268,15 +340,11 @@ class Scheduler:
         self.repository, self.invariants = repository, tuple(invariants)
         if len(self.invariants)>32 or any(not isinstance(x,str) or not x.strip() or len(x)>4000 for x in self.invariants):
             raise ValueError('invalid mandatory invariants')
-        if not set(self.checks['tasks']) <= set(self.tasks)|{'*'}:
-            raise ValueError('checks refer to unknown tasks')
-        if any(t.get('mode')=='patch' for t in self.tasks.values()) and not repository:
-            raise ValueError('patch tasks require a pinned repository')
-        if self.checks['integration'] and not repository:
-            raise ValueError('integration checks require a repository')
-        if strict_checks:
-            missing=[n for n,t in self.tasks.items() if not self.task_checks(n) and not (t.get('mode')=='patch' and self.checks['integration'])]
-            if missing: raise ValueError('strict verification requires trusted checks before dispatch: '+', '.join(missing))
+        retired = set()
+        if resume_existing:
+            with closing(sqlite3.connect(self.root/'state.db')) as db:
+                retired = {r[0] for r in db.execute("SELECT id FROM tasks WHERE status='SUPERSEDED'")}
+        admission(self.tasks,self.checks,repository,strict_checks,retired)
         if type(max_dispatches) is not int or not 1<=max_dispatches<=10000:
             raise ValueError('max dispatches must be 1 to 10000')
         if max_seconds is not None and (type(max_seconds) is not int or not 1<=max_seconds<=86400):
@@ -367,7 +435,7 @@ class Scheduler:
             checkout(self.repository,repo)
             bindings={}
             for n in ancestors_order(self.tasks,self.tasks):
-                if self.tasks[n].get('mode')!='patch': continue
+                if self.tasks[n].get('mode')!='patch' or self.state.rows()[n]['status']=='SUPERSEDED': continue
                 r=revision(self.state.db,n)
                 if r is None: raise ValueError('missing accepted patch: '+n)
                 apply_patch(repo,read_revision(self.root,r))
@@ -563,21 +631,103 @@ class Scheduler:
                 "max_recovery_rounds": self.max_recovery_rounds, "remaining_worker_dispatches": max(0,self.max_dispatches-dispatch_count(self.state.db)),
                 "failures": failures, "sol_available": getattr(self.lifecycle, "sol", None) is not None,
                 "tasks": {n: {"spec": {k: (v[:4000 if n in failures else 1200] if k == "objective" else v)
-                                          for k, v in self.tasks[n].items() if k in {"id", "objective", "artifact", "depends_on", "contains", "max_attempts", "mode", "resources"}},
+                                          for k, v in self.tasks[n].items() if k in {"id", "objective", "artifact", "depends_on", "contains", "max_attempts", "mode", "resources", "verification"}},
                               "status": r["status"], "attempts": r["attempts"], "artifact_sha256": r["artifact_sha"]}
                           for n, r in rows.items()}}
 
-    async def recover(self, failures, folder):
+    async def recover(self, failures, folder, *, final_review=None):
         rows, tasks = self.state.rows(), dict(self.tasks)
         packet = self.packet(failures)
+        final = final_review is not None
+        if final: packet['final_review'] = final_review
         def validator(response):
-            return recovery_proposal(response, tasks, rows, failures, self.max_tasks, validate_plan)
-        response, result = await self.lifecycle.decide(packet, folder, validator)
-        # Validate again independently of the lifecycle adapter.
+            result = recovery_proposal(response,tasks,rows,failures,self.max_tasks,validate_plan,final=final)
+            if result is not None:
+                proposed, _, _ = result
+                retired = recovery_retired(response) | {n for n,r in rows.items() if r['status']=='SUPERSEDED'}
+                if recovery_retired(response) and self.reviewer is None:
+                    raise PlanningError('superseding tasks requires independent objective coverage review')
+                admission(proposed,self.checks,self.repository,self.strict_checks,retired)
+            return result
+        method = self.lifecycle.remediate if final else self.lifecycle.decide
+        response, _ = await method(packet,folder,validator)
         validated = validator(response)
-        if validated is None:
-            raise ValueError("recovery returned an unresolved consultation")
+        if validated is None: raise ValueError('recovery returned an unresolved consultation')
+        proposed, _, _ = validated
+        # Local retries remain mechanical. A Terra-authored retry changes guidance and is semantic.
+        consequential = any(a['action']!='abandon' for a in response['actions'])
+        if consequential and self.reviewer is not None:
+            retired = recovery_retired(response) | {n for n,r in rows.items() if r['status']=='SUPERSEDED'}
+            plan = active_plan(proposed,retired)
+            verdict = await self.reviewer.plan(self.objective,self.requirements,plan,folder/'plan-review')
+            rejection = plan_rejection(validate_plan_review(verdict,self.requirements,plan,self.objective))
+            if rejection: raise PlanningError('independent recovery plan rejected: '+rejection)
+            if self.strict_checks:
+                await review_checks(self.reviewer,self.objective,self.requirements,plan,self.checks,folder/'check-review')
         return response, validated
+
+    async def commit_recovery(self,response,validated,batch,active,*,final=False):
+        proposed, changed, abandoned = validated
+        live = self.state.rows()
+        retired = recovery_retired(response) | {n for n,r in live.items() if r['status']=='SUPERSEDED'}
+        admission(proposed,self.checks,self.repository,self.strict_checks,retired)
+        if any(live[n]['status']!='DONE' for n in recovery_roots(response)):
+            raise ValueError('stale upstream repair decision')
+        for n in (changed|abandoned if final else batch):
+            if live[n]['status']!=(batch[n]['status'] if final else 'RECOVERING') or live[n]['attempt_id']!=batch[n]['attempt_id']:
+                raise ValueError('stale recovery decision')
+        affected = dependency_closure(self.tasks,proposed,recovery_roots(response,final))
+        # Commit/fence stale attempt IDs before cancellation; failed transactions do not cancel workers.
+        self.state.apply_recovery(proposed,changed,abandoned,batch,response,final=final)
+        self.tasks = proposed
+        self.integration = None
+        cancel = [active.pop(n) for n in affected if n in active]
+        for future in cancel: future.cancel()
+        await asyncio.gather(*cancel,return_exceptions=True)
+
+    async def repair_final(self,facts):
+        if (not hasattr(self.lifecycle,'remediate') or self.rounds>=self.max_recovery_rounds or
+            dispatch_count(self.state.db)>=self.max_dispatches or self.budget_exhausted or
+            self.deadline is not None and time.time()>=self.deadline or
+            (self.root/'pause.request').is_file()): return False
+        review = facts['objective_review']
+        if review.get('status') not in {'UNSATISFIED','CONFLICT','UNVERIFIED'} or 'coverage' not in review:
+            return False  # unavailable reviewer / missing operator authorization is not an actionable verdict
+        additions=[]
+        for item in validate_omissions(review.get('omissions',[]),self.objective):
+            if not any(r['source_quote']==item['source_quote'] and r['requirement']==item['requirement'] for r in [*self.requirements,*additions]):
+                if len(self.requirements)+len(additions)>=32: return False
+                additions.append({**item,'id':f'R{len(self.requirements)+len(additions)+1}'})
+        if additions:
+            self.requirements=[*self.requirements,*additions]
+            facts['requirements']=self.requirements
+            with self.state.db:
+                cfg=config_get(self.state.db,'runtime'); cfg['requirements']=self.requirements
+                config_set(self.state.db,'runtime',cfg)
+                config_set(self.state.db,'report_valid',False)
+                self.state.event(None,'requirements.extended',{'additions':additions,'source':'final_acceptance'})
+        batch = {n:{'attempt_id':r['attempt_id'],'status':r['status'],'kind':'final_acceptance',
+                    'message':'Independent objective review rejected current outputs', 'artifact_sha256':r['artifact_sha']}
+                 for n,r in self.state.rows().items() if r['status'] in {'DONE','FAILED','BLOCKED'}}
+        if not batch: return False
+        self.rounds += 1
+        with self.state.db:
+            self.state.event(None,'decision.required',{'round':self.rounds,'source':'final_acceptance','failures':batch})
+        try:
+            response, validated = await self.recover(batch,self.root/'recovery'/f'round-{self.rounds}',final_review=review)
+            if not response['actions']:
+                with self.state.db: self.state.event(None,'recovery.stopped',{'reason':response['rationale']})
+                facts['final_repair']={'status':'stopped','reason':response['rationale']}
+                return False
+            await self.commit_recovery(response,validated,batch,{},final=True)
+            self.report_folder_suffix = '-round-'+str(self.rounds)+'-'+uuid.uuid4().hex[:8]
+            self.report_ok = self.objective_ok = None
+            return True
+        except Exception as exc:
+            reason=(str(exc) or type(exc).__name__)[:1000]
+            with self.state.db: self.state.event(None,'recovery.rejected',{'source':'final_acceptance','reason':reason})
+            facts['final_repair']={'status':'rejected','reason':reason}
+            return False
 
     def finalize_failures(self, names, reason):
         for name in names:
@@ -585,7 +735,39 @@ class Scheduler:
             if row["status"] == "RECOVERING":
                 self.state.transition(name, "RECOVERING", "FAILED", f"{row['detail']}; {reason}", row["attempt_id"])
 
-    async def final_report(self, rows):
+    def retrieve_evidence(self,facts,request):
+        name=request['task_id']; item=facts['tasks'][name]
+        r=revision(self.state.db,name)
+        if not r or r['revision_id']!=item.get('revision_id') or r['artifact_sha']!=item.get('artifact_sha256'):
+            raise ValueError('artifact revision changed during evidence retrieval')
+        data=read_revision(self.root,r)
+        if digest(artifact_bytes(self.root/'artifacts'/name,self.tasks[name]['artifact']))!=r['artifact_sha']:
+            raise ValueError('artifact projection changed during evidence retrieval')
+        used=sum(w.get('length',0) for t in facts['tasks'].values() for w in t.get('audit_windows',[]))
+        size=min(request['length'],max(0,65536-used)); offset=request['offset']
+        if size<=0: raise ValueError('evidence retrieval budget exhausted')
+        query=request['query'].encode('utf-8')
+        if query:
+            match=data.find(query,offset)
+            if match<0:
+                return {'offset':offset,'length':0,'text':'','query_found':False,'artifact_sha256':r['artifact_sha'],'revision_id':r['revision_id']}
+            offset=max(0,match-min(1024,max(0,size-len(query))//2))
+        end=min(len(data),offset+size)
+        # Move boundaries to complete UTF-8 codepoints, never fabricate replacement text.
+        while offset<end and data[offset]&0xc0==0x80: offset+=1
+        part=data[offset:end]
+        try:
+            text=part.decode('utf-8')
+        except UnicodeDecodeError as exc:
+            if exc.reason=='unexpected end of data' and exc.end==len(part):
+                part=part[:exc.start]; text=part.decode('utf-8')
+            else: raise ValueError('retrieval window is not UTF-8 text') from exc
+        return {'offset':offset,'length':len(part),'text':text,'query_found':bool(query),
+                'artifact_sha256':r['artifact_sha'],'revision_id':r['revision_id']}
+
+    async def final_report(self, rows, *, allow_repair=False):
+        with self.state.db:
+            config_set(self.state.db,'report_valid',False)
         facts = {"objective": self.objective, "elapsed_execution_seconds": round(time.monotonic() - self.started, 3),
                  "recovery_rounds": self.rounds, "verification_scope": "regular file, optional literal substring, SHA-256; not semantic correctness",
                  "tasks": {}, "recovery_decisions": [], "requirements": self.requirements,
@@ -613,6 +795,7 @@ class Scheduler:
                         and r['contract_sha']==contract_digest(task))
                     if item["accepted_bytes_match"]:
                         try:
+                            item["artifact_size"] = len(data)
                             item["artifact_excerpt"] = data[:1200].decode("utf-8", errors="replace")
                             if self.reviewer is not None:
                                 limit = min(8192, audit_budget)
@@ -640,14 +823,23 @@ class Scheduler:
         if self.deadline is not None and time.time()>=self.deadline:
             self.budget_exhausted=True
             facts['budget_exhausted']=True
-        self.report_ok = (not self.budget_exhausted and all(item["status"] == "DONE" and item["accepted_bytes_match"] for item in facts["tasks"].values())
+        self.report_ok = (not self.budget_exhausted and all(item["status"] == "SUPERSEDED" or (item["status"] == "DONE" and item["accepted_bytes_match"]) for item in facts["tasks"].values()) and any(item["status"] == "DONE" for item in facts["tasks"].values())
                           and (self.repository is None or (self.integration or {}).get('status')=='PASS'))
         facts["all_structural_checks_passed"] = self.report_ok
+        # Contracts and the independent requirement ledger are authoritative. Filename and content
+        # heuristics are conservative legacy backstops, never exemptions from behavioral evidence.
         code_suffixes={'.py','.pyw','.js','.jsx','.ts','.tsx','.mjs','.cjs','.c','.cc','.cpp','.cxx','.h','.hpp','.rs','.go','.java','.kt','.swift','.sh','.rb','.php','.cs','.sql','.ipynb'}
-        missing_checks=[n for n,t in self.tasks.items() if t.get('mode')!='patch' and Path(t['artifact']).suffix.lower() in code_suffixes
-                        and facts['tasks'][n]['status']=='DONE' and not facts['tasks'][n].get('executable_checks')]
+        def behavioral(n,t):
+            excerpt=facts['tasks'][n].get('artifact_excerpt','')
+            return (t.get('verification') in {'behavioral','uncertain'} or t.get('mode')=='patch'
+                    or Path(t['artifact']).suffix.lower() in code_suffixes or excerpt.startswith('#!')
+                    or bool(re.search(r'(?mi)^```(?:python|py|bash|sh|javascript|typescript|cpp|c\+\+|rust|java|go|sql)\s*$',excerpt)))
+        missing_checks=[n for n,t in self.tasks.items() if facts['tasks'][n]['status']=='DONE' and behavioral(n,t)
+                        and not has_behavioral_evidence(facts['tasks'][n],self.integration)]
         if self.repository is not None and not (self.integration or {}).get('checks'):
             missing_checks.append('repository integration')
+        if any(r.get('verification') in {'behavioral','uncertain'} for r in (self.requirements or [])) and not any(has_behavioral_evidence(t,self.integration) for t in facts['tasks'].values()):
+            missing_checks.append('behavioral requirements')
         facts['missing_behavioral_checks']=missing_checks
         # Persist authoritative facts before calling a model so synthesis failure cannot erase the result.
         facts["objective_review"] = {"status": "UNVERIFIED", "scope": "No independent objective review completed."}
@@ -655,7 +847,7 @@ class Scheduler:
         atomic_json(self.root / "report.json", report)
         if self.reviewer is not None and not self.budget_exhausted and not missing_checks:
             try:
-                result = await self.reviewer.final(self.objective, self.requirements, facts, self.root / ("objective-review"+self.report_folder_suffix))
+                result = await self.reviewer.final(self.objective, self.requirements, facts, self.root / ("objective-review"+self.report_folder_suffix), retrieve=lambda request:self.retrieve_evidence(facts,request))
                 # Revalidate normalized evidence against our immutable snapshot, not reviewer claims.
                 raw = {"omissions": result["omissions"], "coverage": [{**c, "evidence": [{k: e[k] for k in ("task_id", "quote")} for e in c["evidence"]]} for c in result["coverage"]],
                        "conflicts": [{**c, "evidence": [{k: e[k] for k in ("task_id", "quote")} for e in c["evidence"]]} for c in result["conflicts"]]}
@@ -663,7 +855,7 @@ class Scheduler:
                 if self.secondary_reviewer is not None and facts['objective_review']['status']=='REVIEWED_SATISFIED':
                     # A second independent call can veto, never override a failed primary review.
                     second_facts={k:v for k,v in facts.items() if k not in {'objective_review','secondary_review'}}
-                    second=await self.secondary_reviewer.final(self.objective,self.requirements,second_facts,self.root/('objective-review-secondary'+self.report_folder_suffix))
+                    second=await self.secondary_reviewer.final(self.objective,self.requirements,second_facts,self.root/('objective-review-secondary'+self.report_folder_suffix), retrieve=lambda request:self.retrieve_evidence(facts,request))
                     second_raw={"omissions":second['omissions'],"coverage":[{**c,"evidence":[{k:e[k] for k in ('task_id','quote')} for e in c['evidence']]} for c in second['coverage']],"conflicts":[{**c,"evidence":[{k:e[k] for k in ('task_id','quote')} for e in c['evidence']]} for c in second['conflicts']]}
                     second=validate_final_review(second_raw,self.requirements,facts)
                     facts['secondary_review']=second
@@ -671,12 +863,18 @@ class Scheduler:
             except Exception as exc:
                 facts["objective_review"] = {"status":"UNVERIFIED","scope":"Independent objective review did not complete.","error":(str(exc) or type(exc).__name__)[:2000]}
             self.objective_ok = facts["objective_review"]["status"] == "REVIEWED_SATISFIED"
-        if self.reviewer is not None and (self.budget_exhausted or missing_checks):
+        if (self.reviewer is not None and (self.budget_exhausted or missing_checks)) or (missing_checks and any(t.get('verification') in {'behavioral','uncertain'} for t in self.tasks.values())):
             self.objective_ok=False
             if missing_checks:
                 facts['objective_review']={'status':'UNVERIFIED','scope':'Behavioral evidence required for executable-code and repository objectives.',
                                            'error':'Missing executable checks: '+', '.join(missing_checks)}
+        if any(r['status']=='SUPERSEDED' for r in rows.values()) and self.reviewer is None:
+            self.objective_ok=False
+            facts['objective_review']={'status':'UNVERIFIED','scope':'Superseded tasks require independent objective acceptance.'}
         atomic_json(self.root / "report.json", report)
+        if allow_repair and self.objective_ok is False and await self.repair_final(facts):
+            return True
+        facts['recovery_rounds']=self.rounds
         try:
             if self.budget_exhausted: raise ValueError('semantic synthesis skipped: execution budget exhausted')
             if self.lifecycle is None: raise ValueError('no semantic lifecycle configured')
@@ -723,6 +921,7 @@ class Scheduler:
                 "objective_review_status": facts["objective_review"]["status"], "objective_ok": self.objective_ok,
                 "narrative_source": report["narrative_source"], "report_error": report["report_error"],
                 'report_sha256':digest((self.root/'report.md').read_bytes()),'facts_sha256':digest((self.root/'report.json').read_bytes())})
+        return False
 
     async def run(self):
         active = {}
@@ -746,21 +945,7 @@ class Scheduler:
                 if decision_future is not None and decision_future.done():
                     try:
                         response, (proposed, changed, abandoned) = await decision_future
-                        invalidations=[a for a in response['actions'] if a['action']=='invalidate_upstream']
-                        if invalidations:
-                            action=invalidations[0]; roots=set(action['additional_dependencies'])
-                            live=self.state.rows()
-                            if any(live[n]['status']!='DONE' for n in roots) or any(live[n]['status']!='RECOVERING' or live[n]['attempt_id']!=batch[n]['attempt_id'] for n in batch):
-                                raise ValueError('stale upstream repair decision')
-                            affected=descendants(self.tasks,roots)
-                            # Cancel/fence only work whose dependency versions will change.
-                            cancel=[active.pop(n) for n in affected if n in active]
-                            for future in cancel: future.cancel()
-                            await asyncio.gather(*cancel,return_exceptions=True)
-                            invalidate(self.state,self.tasks,roots,'Terra identified invalid upstream revision: '+action['guidance'],replacement=proposed,decision=response,allow_inflight=True)
-                        else:
-                            self.state.apply_recovery(proposed, changed, abandoned, batch, response)
-                        self.tasks = proposed
+                        await self.commit_recovery(response,(proposed,changed,abandoned),batch,active)
                     except Exception as exc:
                         reason = f"Terra recovery unavailable: {(str(exc) or type(exc).__name__)[:1000]}"
                         self.finalize_failures(batch, reason)
@@ -784,7 +969,7 @@ class Scheduler:
                     if rows[name]["status"] != "WAITING":
                         continue
                     statuses = [rows[d]["status"] for d in task["depends_on"]]
-                    if any(s in {"FAILED", "BLOCKED"} for s in statuses):
+                    if any(s in {"FAILED", "BLOCKED", "SUPERSEDED"} for s in statuses):
                         self.state.transition(name, "WAITING", "BLOCKED", "dependency failed")
                     elif all(s == "DONE" for s in statuses):
                         self.state.transition(name, "WAITING", "READY")
@@ -796,6 +981,7 @@ class Scheduler:
                             self.budget_exhausted=True
                             self.state.transition(name,'READY','FAILED','global dispatch budget exhausted')
                             continue
+                        admission(self.tasks,self.checks,self.repository,self.strict_checks,{n for n,r in self.state.rows().items() if r['status']=='SUPERSEDED'})
                         resources=self.tasks[name].get('resources',[])
                         leased={r[0] for r in self.state.db.execute('SELECT resource FROM leases')}
                         if set(resources)&leased: continue
@@ -812,17 +998,19 @@ class Scheduler:
                         self.report_ok=False
                         return rows
                     if all(r["status"] in TERMINAL for r in rows.values()):
-                        if self.repository is not None and all(r['status']=='DONE' for r in rows.values()):
+                        if self.repository is not None and all(r['status'] in SUCCESS_STATES for r in rows.values()):
                             try:
                                 if self.deadline is None: self.integration=await self.integrate()
                                 else: self.integration=await asyncio.wait_for(self.integrate(),max(.001,self.deadline-time.time()))
                             except asyncio.TimeoutError:
                                 self.budget_exhausted=True; self.integration={'status':'FAILED','reason':'execution deadline exceeded'}
-                        if self.lifecycle is not None or self.repository is not None or self.budget_exhausted or self.strict_checks or any(self.checks['tasks'].values()):
+                        if self.lifecycle is not None or self.repository is not None or self.budget_exhausted or self.strict_checks or any(self.checks['tasks'].values()) or any(t.get('verification') in {'behavioral','uncertain'} for t in self.tasks.values()):
                             # No semantic success after a deadline. Preserve a mechanical fallback report.
-                            if self.deadline is None or self.budget_exhausted: await self.final_report(rows)
+                            if self.deadline is None or self.budget_exhausted:
+                                if await self.final_report(rows,allow_repair=not self.budget_exhausted): continue
                             else:
-                                try: await asyncio.wait_for(self.final_report(rows),max(.001,self.deadline-time.time()))
+                                try:
+                                    if await asyncio.wait_for(self.final_report(rows,allow_repair=True),max(.001,self.deadline-time.time())): continue
                                 except asyncio.TimeoutError:
                                     self.budget_exhausted=True
                                     await self.final_report(rows)
@@ -932,42 +1120,81 @@ def resume_scheduler(root, *, authorize_tests=False):
         max_dispatches=cfg['max_dispatches'],strict_checks=cfg['strict_checks'],resume_existing=True,configuration=cfg['options'],expected_config=cfg)
 
 
+def acceptance_integrity(root,state,*,require_report=False):
+    """Shared status/report snapshot check. A valid failure report is not a stale report."""
+    rows=state.rows(); integrity=True
+    ok=all(r['status'] in SUCCESS_STATES for r in rows.values()) and any(r['status']=='DONE' for r in rows.values())
+    retired={n for n,r in rows.items() if r['status']=='SUPERSEDED'}
+    for name,row in rows.items():
+        spec=json.loads(row['spec'])
+        if row['status']=='SUPERSEDED':
+            if revision(state.db,name) is not None: integrity=False
+            continue
+        if set(spec['depends_on']) & retired: integrity=False
+        if row['status']!='DONE': continue
+        try:
+            r=revision(state.db,name)
+            if not r or read_revision(root,r)!=artifact_bytes(root/'artifacts'/name,spec['artifact']) or r['artifact_sha']!=row['artifact_sha'] or r['contract_sha']!=contract_digest(spec) or json.loads(r['inputs'])!=current_inputs(state.db,spec['depends_on']):
+                raise ValueError('revision or inputs no longer match')
+        except (ValueError,OSError,WorkerFailure,sqlite3.Error):
+            integrity=False
+            print('Artifact integrity check failed: '+name,file=sys.stderr)
+    event=state.db.execute("SELECT payload FROM events WHERE kind='run.reported' ORDER BY seq DESC LIMIT 1").fetchone()
+    required=state.db.execute("SELECT 1 FROM events WHERE kind='run.objective_review_required' LIMIT 1").fetchone()
+    cfg=config_get(state.db,'runtime',{})
+    last_control=state.db.execute("SELECT kind FROM events WHERE kind IN ('run.paused','run.resumed','run.reported') ORDER BY seq DESC LIMIT 1").fetchone()
+    if last_control and last_control[0]=='run.paused': ok=False
+    needs_report=bool(require_report or required or retired or any(json.loads(r['spec']).get('verification') in {'behavioral','uncertain'} for r in rows.values()) or cfg.get('repository') or cfg.get('strict_checks') or any(cfg.get('checks',{}).get('tasks',{}).values()) or (cfg.get('options') or {}).get('lifecycle_enabled'))
+    markdown=None
+    if needs_report and (not event or not config_get(state.db,'report_valid',False)):
+        print('Final acceptance is unverified (final review not committed or stale); resume the run.',file=sys.stderr)
+        integrity=False
+    if event and config_get(state.db,'report_valid',False):
+        try:
+            record=json.loads(event[0]); ok=ok and record.get('all_structural_checks_passed') is True and record.get('objective_ok') is not False
+            raw=artifact_bytes(root,'report.json'); md=artifact_bytes(root,'report.md')
+            if digest(raw)!=record.get('facts_sha256') or digest(md)!=record.get('report_sha256'):
+                raise ValueError('report digest mismatch')
+            report=json.loads(raw); facts=report['facts']
+            if set(facts['tasks'])!=set(rows) or any(facts['tasks'][n]['status']!=r['status'] or facts['tasks'][n]['artifact_sha256']!=r['artifact_sha'] for n,r in rows.items()):
+                raise ValueError('report does not describe current task state')
+            if any(r['status']=='DONE' and facts['tasks'][n].get('revision_id')!=revision(state.db,n)['revision_id'] for n,r in rows.items()):
+                raise ValueError('report does not bind current active revisions')
+            if retired and record.get('objective_ok') is not True: ok=False
+            if cfg.get('repository'):
+                integration=facts.get('integration') or {}
+                if integration.get('status')=='PASS':
+                    bindings={n:revision(state.db,n)['revision_id'] for n,r in rows.items() if r['status']=='DONE' and json.loads(r['spec']).get('mode')=='patch'}
+                    if integration.get('inputs')!=bindings or digest(artifact_bytes(root,integration['patch']))!=integration['sha256']:
+                        raise ValueError('integration evidence no longer matches active revisions')
+                else: ok=False
+            markdown=md.decode('utf-8')
+            if record.get('objective_review_status') and integrity:
+                print('Original objective review: '+record['objective_review_status'],file=sys.stderr)
+        except (KeyError,TypeError,OSError,ValueError,WorkerFailure,sqlite3.Error):
+            integrity=False
+            print('Report integrity check failed',file=sys.stderr)
+    return rows,ok and integrity,integrity,markdown
+
+
 def inspect_status(root):
     state=State(root/'state.db')
     try:
-        rows=state.rows(); ok=True
-        for name,row in rows.items():
-            if row['status']!='DONE': ok=False; continue
-            try:
-                r=revision(state.db,name)
-                spec=json.loads(row['spec'])
-                if not r or read_revision(root,r)!=artifact_bytes(root/'artifacts'/name,spec['artifact']) or r['artifact_sha']!=row['artifact_sha'] or r['contract_sha']!=contract_digest(spec) or json.loads(r['inputs'])!=current_inputs(state.db,spec['depends_on']):
-                    raise ValueError('revision or inputs no longer match')
-            except (ValueError,OSError,WorkerFailure,sqlite3.Error):
-                ok=False
-                print('Artifact integrity check failed: '+name,file=sys.stderr)
-        event=state.db.execute("SELECT payload FROM events WHERE kind='run.reported' ORDER BY seq DESC LIMIT 1").fetchone()
-        required=state.db.execute("SELECT 1 FROM events WHERE kind='run.objective_review_required' LIMIT 1").fetchone()
-        cfg=config_get(state.db,'runtime',{})
-        last_control=state.db.execute("SELECT kind FROM events WHERE kind IN ('run.paused','run.resumed','run.reported') ORDER BY seq DESC LIMIT 1").fetchone()
-        if last_control and last_control[0]=='run.paused': ok=False
-        needs_report=bool(required or cfg.get('repository') or cfg.get('strict_checks') or any(cfg.get('checks',{}).get('tasks',{}).values()) or (cfg.get('options') or {}).get('lifecycle_enabled'))
-        if needs_report and (not event or not config_get(state.db,'report_valid',False)):
-            print('Final acceptance is unverified (final review not committed or stale); resume the run.',file=sys.stderr); ok=False
-        if event and config_get(state.db,'report_valid',False):
-            record=json.loads(event[0]); ok=ok and record.get('all_structural_checks_passed') is True and record.get('objective_ok') is not False
-            try:
-                if digest(artifact_bytes(root,'report.json'))!=record.get('facts_sha256') or digest(artifact_bytes(root,'report.md'))!=record.get('report_sha256'): ok=False
-            except (ValueError,OSError,WorkerFailure): ok=False
-            if record.get('objective_review_status'): print('Original objective review: '+record['objective_review_status'],file=sys.stderr)
-            if cfg.get('repository'):
-                report=read_json_file(root/'report.json'); integration=report['facts']['integration']
-                try:
-                    if integration['status']!='PASS' or digest(artifact_bytes(root,integration['patch']))!=integration['sha256']: ok=False
-                except (KeyError,TypeError,OSError,ValueError,WorkerFailure): ok=False
+        state.db.execute('BEGIN')
+        rows,ok,_,_=acceptance_integrity(root,state)
         return rows,ok
     finally: state.close()
 
+def show_current_report(root,previous_ok):
+    state=State(root/'state.db')
+    try:
+        state.db.execute('BEGIN')
+        _,ok,integrity,markdown=acceptance_integrity(root,state,require_report=True)
+        if integrity and markdown is not None:
+            print(markdown,file=sys.stderr,end='')
+            print(f'Report saved to {root / "report.md"}',file=sys.stderr)
+        return previous_ok is True and ok and integrity
+    finally: state.close()
 
 def invalidate_run(root,names,reason):
     lock=RunLock(root)
@@ -994,11 +1221,15 @@ def amend_run(root,plan,new_objective,reason,affected):
         if not set(old)<=set(new) or len(new)>cfg['max_tasks']: raise ValueError('amendment must retain existing task IDs and respect task limit')
         if any(t.get('mode')=='patch' for t in new.values()) and not cfg['repository']: raise ValueError('amendment requires pinned repository')
         if not set(affected)<=set(old): raise ValueError('unknown affected task')
-        # A changed original objective without explicit scope conservatively invalidates all old tasks.
+        # Explicitly changed retired tasks may re-enter a reviewed plan; ordinary invalidation preserves retirement.
         new_objective=with_invariants(new_objective,cfg['invariants'])
+        previously_retired={n for n,r in state.rows().items() if r['status']=='SUPERSEDED'}
         roots={n for n in old if old[n]!=new[n]}|set(affected)
-        if new_objective!=cfg['objective'] and not affected: roots|=set(old)
+        if new_objective!=cfg['objective'] and not affected: roots|=set(old)-previously_retired
         if not roots and set(new)==set(old): raise ValueError('amendment does not change the graph')
+        retired=previously_retired-roots
+        admission(new,validate_checks(cfg['checks']),cfg['repository'],cfg['strict_checks'],retired)
+        reviewed_plan=active_plan(new,retired)
         opts=argparse.Namespace(**cfg['options'])
         reqs=None
         if opts.backend=='codex':
@@ -1006,10 +1237,10 @@ def amend_run(root,plan,new_objective,reason,affected):
             folder=root/'amendments'/uuid.uuid4().hex
             async def review():
                 req=await reviewer.extract(new_objective,folder/'requirements')
-                verdict=await reviewer.plan(new_objective,req,plan,folder/'plan-review')
+                verdict=await reviewer.plan(new_objective,req,reviewed_plan,folder/'plan-review')
                 if plan_rejection(verdict): raise PlanningError('amended plan rejected: '+plan_rejection(verdict))
                 if cfg['strict_checks']:
-                    await review_checks(reviewer,new_objective,req,plan,cfg['checks'],folder/'check-review')
+                    await review_checks(reviewer,new_objective,req,reviewed_plan,cfg['checks'],folder/'check-review')
                 return req
             reqs=asyncio.run(review())
         reconcile(state)
@@ -1103,20 +1334,24 @@ def main():
         if args.command == 'amend':
             print(json.dumps({'invalidated':sorted(amend_run(args.run_dir.resolve(),read_json_file(args.plan),args.objective,args.reason,args.affected))},indent=2)); return 0
         if args.command == 'report':
-            root=args.run_dir.resolve(); state=State(root/'state.db')
+            root=args.run_dir.resolve()
+            if not (root/'state.db').is_file(): raise ValueError('run database does not exist')
+            lock=RunLock(root); state=None
             try:
-                if not config_get(state.db,'report_valid',False): raise ValueError('report is stale or incomplete; resume first')
-                event=state.db.execute("SELECT payload FROM events WHERE kind='run.reported' ORDER BY seq DESC LIMIT 1").fetchone()
-                if not event or digest(artifact_bytes(root,'report.md'))!=json.loads(event[0]).get('report_sha256'):
-                    raise ValueError('report integrity check failed')
-            finally: state.close()
-            print((root/'report.md').read_text(encoding='utf-8'),end=''); return 0
+                state=State(root/'state.db'); state.db.execute('BEGIN')
+                _,ok,integrity,markdown=acceptance_integrity(root,state,require_report=True)
+                if not integrity or markdown is None: raise ValueError('report is stale, incomplete or invalid; resume first')
+                print(markdown,end=''); return 0 if ok else 1
+            finally:
+                if state: state.close()
+                lock.close()
         if args.command == 'status':
             rows,report_ok=inspect_status(args.run_dir.resolve())
         elif args.command == 'resume':
             scheduler=resume_scheduler(args.run_dir.resolve(),authorize_tests=args.allow_local_tests)
             rows=asyncio.run(scheduler.run()); report_ok=scheduler.report_ok; objective_ok=scheduler.objective_ok
-            if scheduler.report_ok is not None and (scheduler.root/'report.md').is_file(): print((scheduler.root/'report.md').read_text(),file=sys.stderr,end='')
+            if scheduler.report_ok is not None:
+                report_ok=show_current_report(scheduler.root,report_ok)
         else:
             if args.command in {"start", "run"}:
                 if not 0 <= args.max_recovery_rounds <= 8 or not 1 <= args.semantic_attempts <= 3:
@@ -1148,6 +1383,7 @@ def main():
                     requirements=asyncio.run(reviewer.extract(args.objective,plan_dir/'requirements')) if reviewer else None
                     t={'id':'deliver','objective':args.objective,'artifact':args.artifact or ('changes.patch' if kwargs.get('repository') else 'result.txt'),
                        'depends_on':[],'max_attempts':2,'contains':None}
+                    if requirements and any(r.get('verification') in {'behavioral','uncertain'} for r in requirements): t['verification']='behavioral'
                     if kwargs.get('repository'): t['mode']='patch'
                     plan={'tasks':list(validate_plan({'tasks':[t]}).values())}
                     record={'objective':args.objective,'requirements':requirements,'route':'operator_direct','rationale':'Operator explicitly selected one cohesive task; no decomposition call.'}
@@ -1198,15 +1434,10 @@ def main():
             rows = asyncio.run(scheduler.run())
             report_ok = scheduler.report_ok
             objective_ok = scheduler.objective_ok
-            if scheduler.report_ok is not None and (scheduler.root/'report.md').is_file() and not (scheduler.root/'pause.request').exists():
-                # Only this run's report can be shown. A pause never commits a new report.
-                with sqlite3.connect(scheduler.root/'state.db') as db:
-                    valid=config_get(db,'report_valid',False)
-                if valid:
-                    print((scheduler.root / "report.md").read_text(encoding="utf-8"), file=sys.stderr, end="")
-                    print(f"Report saved to {scheduler.root / 'report.md'}", file=sys.stderr)
+            if scheduler.report_ok is not None:
+                report_ok=show_current_report(scheduler.root,report_ok)
         print(json.dumps(summary(rows), indent=2))
-        return 0 if report_ok is not False and objective_ok is not False and all(r["status"] == "DONE" for r in rows.values()) else 1
+        return 0 if report_ok is not False and objective_ok is not False and all(r["status"] in SUCCESS_STATES for r in rows.values()) and any(r["status"] == "DONE" for r in rows.values()) else 1
     except (ValueError, OSError, sqlite3.Error) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

@@ -25,7 +25,8 @@ SCHEMA = {
                 "depends_on": {"type": "array", "items": {"type": "string"}},
                 "contains": {"type": ["string", "null"]},
                 "max_attempts": {"type": "integer"},
-            }, "required": sorted(TASK_FIELDS),
+                "verification": {"type": "string", "enum": ["behavioral", "documentary", "uncertain"]},
+            }, "required": sorted(TASK_FIELDS | {"verification"}),
         }},
     }, "required": ["decision", "rationale", "tasks"],
 }
@@ -76,7 +77,8 @@ def normalize_decision(response, max_tasks, validate_plan, repository=None):
     if not 1 <= len(tasks) <= max_tasks:
         raise PlanningError(f"expected 1 to {max_tasks} tasks")
     for task in tasks:
-        if not isinstance(task, dict) or set(task) != (TASK_FIELDS | {'mode'} if repository else TASK_FIELDS):
+        base_fields = TASK_FIELDS | ({'mode'} if repository else set())
+        if not isinstance(task, dict) or set(task) not in (base_fields, base_fields | {'verification'}):
             raise PlanningError("unexpected or missing task fields")
         for key, limit in (("id", 80), ("artifact", 240), ("objective", 30000)):
             value = task[key]
@@ -100,7 +102,7 @@ def planning_prompt(objective, max_tasks, feedback=None, repository=None):
     capabilities = ("Repository mode: workers receive isolated pinned Git checkouts in repo/. Each task declares mode=patch (edit files under repo/; runtime generates a single binary Git patch artifact) or mode=file (produce one regular file). Patch tasks receive all transitive accepted dependency patches applied in dependency order. Final integration applies all accepted patches and operator-authorized checks; conflicts fail closed. Do not promise tests that are not configured. At least one patch task is required. Minimize overlapping edits and describe precise write boundaries. Base commit: " + repository['commit']) if repository else ("Each task runs in an isolated directory, produces one regular file, and receives direct dependency artifacts under inputs/<task-id>/<artifact>. No repository checkout unless explicitly provided. Recovery may add prerequisites or invalidate upstream revisions. If infeasible, return unsupported with a rationale. A single self-contained source file or report can be feasible; modifying an existing repository is not.")
     prompt = f"""You are Terra, Orchestrator's strategic coordinator. Plan only; never implement, call other agents, or modify files. Minimize unnecessary delegation and handoffs. Use one cohesive task if it suffices, otherwise create a small DAG of independently useful tasks (at most {max_tasks}).
 Runtime capabilities: {capabilities}
-For execute, specify unique ASCII IDs (letters, numbers, hyphens, underscores), relative safe artifact paths, actual task dependencies, self-contained objectives that explain inputs and observable acceptance requirements, a literal contains check only if meaningful (otherwise null), and 1-3 max_attempts. Include a final synthesis task only if needed; it must directly depend on every artifact it needs. Do not insert needless architecture tasks. Never invent external access, completed work, or test results. The rationale should explain the decomposition and limitations. Return only the structured decision.
+For execute, specify unique ASCII IDs (letters, numbers, hyphens, underscores), relative safe artifact paths, actual task dependencies, self-contained objectives that explain inputs and observable acceptance requirements, a literal contains check only if meaningful (otherwise null), verification=behavioral for executable deliverables regardless of filename, documentary for non-behavioral evidence, or uncertain, and 1-3 max_attempts. Include a final synthesis task only if needed; it must directly depend on every artifact it needs. Do not insert needless architecture tasks. Never invent external access, completed work, or test results. The rationale should explain the decomposition and limitations. Return only the structured decision.
 User objective (JSON string): {json.dumps(objective, ensure_ascii=False)}"""
     if feedback:
         prompt += "\nPrevious response was invalid. Repair this validation error: " + json.dumps(feedback[:2000])

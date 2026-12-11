@@ -53,6 +53,7 @@ def validate_adequacy(response, requirements, checks):
         if rid not in ids or rid in seen: raise PlanningError('unknown or repeated requirement')
         seen.add(rid); bounded_string(r['reason'],'adequacy reason',2000)
         if not isinstance(refs,list) or any(not isinstance(x,str) or x not in checks for x in refs) or len(set(refs))!=len(refs): raise PlanningError('invalid executable check references')
+        if status=='not_executable' and next(x for x in requirements if x['id']==rid).get('verification') in {'behavioral','uncertain'}: raise PlanningError('behavioral requirement cannot be exempted from executable checks')
         if status not in ('covered','partial','missing','not_executable') or (status=='covered' and not refs): raise PlanningError('invalid coverage')
     bounded_string(response['reason'],'adequacy rationale',2000)
     if response['adequacy'] not in ('adequate','inadequate','uncertain'): raise PlanningError('invalid adequacy verdict')

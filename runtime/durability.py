@@ -150,15 +150,22 @@ def invalidate(state, tasks, roots, reason, *, replacement=None, configuration=N
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 4000:
         raise ValueError("invalidation requires a bounded reason")
     proposed = replacement if replacement is not None else tasks
-    affected = descendants(tasks, roots) | descendants(proposed, roots)
-    # Recompute transitive closure over both old and new edges.
-    while True:
-        more = descendants(tasks, affected) | descendants(proposed, affected)
-        if more == affected:
-            break
-        affected = more
     with state.db:
         rows = state.rows()
+        retired={n for n,r in rows.items() if r['status']=='SUPERSEDED'}
+        if set(roots)&retired and configuration is None:
+            raise ValueError('superseded tasks require an explicit reviewed amendment to reactivate')
+        # Only reviewed amendments can explicitly reactivate retired tasks.
+        keep_retired=retired-set(roots)
+        old_active={n:t for n,t in tasks.items() if n not in keep_retired}
+        new_active={n:t for n,t in proposed.items() if n not in keep_retired}
+        if any(set(t['depends_on']) & keep_retired for t in new_active.values()):
+            raise ValueError('active task depends on a superseded task')
+        affected=set(roots)
+        while True:
+            more=descendants(old_active,affected)|descendants(new_active,affected)
+            if more==affected: break
+            affected=more
         if not allow_inflight and any(rows[n]['status'] in {'RUNNING','SUBMITTED','VERIFYING'} for n in affected if n in rows):
             raise ValueError("reconcile interrupted work before invalidating")
         for name in sorted(affected):
