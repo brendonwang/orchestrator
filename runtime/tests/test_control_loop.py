@@ -177,7 +177,7 @@ class ControlLoopTests(unittest.TestCase):
 
     def test_behavioral_requirement_cannot_be_satisfied_by_filename_rename(self):
         reqs=[{**LEDGER[0],'verification':'behavioral'},LEDGER[1]]
-        s,rows=self.run_tasks([task('a',artifact='solution.txt',mock_output='total=42; source: ledger')],life=FixtureLifecycle(),responses=[],requirements=reqs)
+        s,rows=self.run_tasks([task('a',artifact='solution.txt',mock_output='total=42; source: ledger')],life=FixtureLifecycle(),responses=[],requirements=reqs,allow_unverified=True)
         self.assertFalse(s.objective_ok)
         self.assertEqual(s.reviewer.backend.calls,[])
         report=json.loads((self.root/'report.json').read_text())
@@ -187,7 +187,7 @@ class ControlLoopTests(unittest.TestCase):
         reqs=[{**LEDGER[0],'verification':'behavioral'},LEDGER[1]]
         s,rows=self.run_tasks([task('a',artifact='solution.txt',mock_output='total=42; source: ledger'),task('other')],
             life=FixtureLifecycle(),responses=[accepted()],requirements=reqs,
-            checks=checks_for([sys.executable,'-c','pass'],'other'))
+            checks=checks_for([sys.executable,'-c','pass'],'other'),allow_unverified=True)
         self.assertFalse(s.objective_ok)
         self.assertIn('behavioral requirement requires',json.loads((self.root/'report.json').read_text())['facts']['objective_review']['error'])
 
@@ -249,7 +249,7 @@ class ControlLoopTests(unittest.TestCase):
             invalidate_run(self.root,['obsolete'],'Do not reactivate without review')
 
     def test_explicit_behavioral_manual_contract_requires_checks(self):
-        s,rows=self.run_tasks([task('a',verification='behavioral',artifact='solution.txt')])
+        s,rows=self.run_tasks([task('a',verification='behavioral',artifact='solution.txt')],allow_unverified=True)
         self.assertEqual(rows['a']['status'],'DONE')
         self.assertFalse(s.objective_ok)
         self.assertFalse(inspect_status(self.root)[1])

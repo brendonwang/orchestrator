@@ -213,7 +213,7 @@ class HardenedRuntimeTests(unittest.TestCase):
     def test_code_text_alone_cannot_receive_semantic_success(self):
         backend=StructuredBackend([])
         s,rows=self.execute([task('a',artifact='tool.py',mock_output='print(42)')],lifecycle=FixtureLifecycle(),objective=OBJ,
-            requirements=[dict(id=f'R{i+1}',**v) for i,v in enumerate(REQ['requirements'])],reviewer=ObjectiveReviewer(backend))
+            requirements=[dict(id=f'R{i+1}',**v) for i,v in enumerate(REQ['requirements'])],reviewer=ObjectiveReviewer(backend),allow_unverified=True)
         self.assertEqual(rows['a']['status'],'DONE')
         self.assertFalse(s.objective_ok)
         self.assertEqual(backend.calls,[])
@@ -275,7 +275,7 @@ class HardenedRuntimeTests(unittest.TestCase):
         source=Path(self.tmp.name)/'source';source.mkdir();git(source,'init');(source/'same.txt').write_text('base\n');git(source,'add','-A');git(source,'commit','-m','base')
         class Patches(MockAdapter):
             async def execute(self,t,w,trace): (w/'repo/same.txt').write_text(t['id']+'\n')
-        s,rows=self.execute([task('a',artifact='a.patch',mode='patch'),task('b',artifact='b.patch',mode='patch')],Patches(),repository=repo_config(source))
+        s,rows=self.execute([task('a',artifact='a.patch',mode='patch'),task('b',artifact='b.patch',mode='patch')],Patches(),repository=repo_config(source),allow_unverified=True)
         self.assertTrue(all(r['status']=='DONE' for r in rows.values()),rows)
         self.assertFalse(s.report_ok);self.assertEqual(s.integration['status'],'FAILED')
         self.assertEqual((source/'same.txt').read_text(),'base\n');self.assertFalse(inspect_status(self.root)[1])

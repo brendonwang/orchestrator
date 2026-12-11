@@ -19,13 +19,13 @@ from terra import CodexPlanner, MockPlanner, create_plan, write_json, PlanningEr
 from lifecycle import (WorkerFailure, classify_failure, trace_facts, contract_digest,
                        recovery_proposal, MockLifecycle, SemanticLifecycle, validate_report)
 from objective import (ObjectiveReviewer, plan_rejection, validate_final_review, validate_plan_review,
-                       has_behavioral_evidence, validate_omissions, extend_requirements, requirement_checks)
+                       has_behavioral_evidence, sealed_check_matches, validate_omissions, extend_requirements, requirement_checks)
 from check_review import design_checks, review_checks, approved_requirement_checks, needs_check_review
 from durability import (RunLock, atomic_bytes, atomic_json, setup_tables, config_get, config_set,
                         revision, current_inputs, read_revision, invalidate, reconcile, dispatch_count,
                         report_epoch, checked_regular, descendants)
 from execution import (validate_checks, execute_checks, kill_process, repo_config, checkout,
-                       apply_patch, ancestors_order, patch_bytes, commit_inputs, git)
+                       apply_patch, ancestors_order, patch_bytes, commit_inputs, git, seal_check_config, select_check_seals, canonical_digest)
 
 
 TERMINAL = {"DONE", "FAILED", "BLOCKED", "SUPERSEDED"}
@@ -106,10 +106,41 @@ def admission(tasks, checks, repository, strict, retired=()):
         raise ValueError('patch tasks require a pinned repository')
     if checks['integration'] and not repository:
         raise ValueError('integration checks require a repository')
+    if any(t.get('mode')!='patch' and any(c.get('protected_paths') for c in checks['tasks'].get(t['id'],checks['tasks'].get('*',[]))) for t in active):
+        raise ValueError('protected repository tests must target patch tasks or integration')
     if strict:
         missing = [t['id'] for t in active if not checks['tasks'].get(t['id'], checks['tasks'].get('*',[]))
                    and not (t.get('mode')=='patch' and checks['integration'])]
         if missing: raise ValueError('strict verification requires trusted checks before dispatch: '+', '.join(missing))
+
+
+CODE_SUFFIXES={'.py','.pyw','.js','.jsx','.ts','.tsx','.mjs','.cjs','.c','.cc','.cpp','.cxx','.h','.hpp','.rs','.go','.java','.kt','.swift','.sh','.rb','.php','.cs','.sql','.ipynb'}
+
+
+def requires_behavioral_task(task):
+    return task.get('verification') in {'behavioral','uncertain'} or task.get('mode')=='patch' or Path(task['artifact']).suffix.lower() in CODE_SUFFIXES
+
+
+def verification_blockers(tasks, checks, repository, requirements, approval=None, *, reviewed=False, retired=()):
+    active=active_plan(tasks,retired)['tasks']
+    missing=[]
+    if repository and not checks['integration']: missing.append('repository integration')
+    for t in active:
+        if requires_behavioral_task(t) and not checks['tasks'].get(t['id'],checks['tasks'].get('*',[])) and not (t.get('mode')=='patch' and checks['integration']):
+            missing.append(t['id'])
+    reqs=[r for r in requirements or [] if r.get('verification') in {'behavioral','uncertain'}]
+    if reqs and not (checks['integration'] or any(checks['tasks'].values())): missing.append('behavioral requirements')
+    elif reviewed:
+        for r in reqs:
+            if not (approval or {}).get(r['id']): missing.append('approved checks for '+r['id'])
+    return missing
+
+
+def enforce_feasibility(tasks,checks,repository,requirements,approval=None,*,reviewed=False,retired=(),allow_unverified=False):
+    missing=verification_blockers(tasks,checks,repository,requirements,approval,reviewed=reviewed,retired=retired)
+    if missing and not allow_unverified:
+        raise ValueError('verification unavailable before dispatch: '+', '.join(missing)+'. Use plan/design-checks to propose and approve independent tests, then provide --checks and --allow-local-tests; or explicitly use --allow-unverified for non-accepted output.')
+    return missing
 
 
 def recovery_roots(response, final=False):
@@ -330,7 +361,7 @@ class Scheduler:
                  reviewer=None, requirements=None, checks=None, repository=None, invariants=(),
                  max_dispatches=128, max_seconds=None, strict_checks=False, secondary_reviewer=None,
                  resume_existing=False, configuration=None, expected_config=None,
-                 check_approval=None, max_historical_tasks=256, recovery_review_attempts=2):
+                 check_approval=None, max_historical_tasks=256, recovery_review_attempts=2, allow_unverified=False):
         if type(workers) is not int or workers < 1:
             raise ValueError("workers must be positive")
         if type(max_recovery_rounds) is not int or not 0 <= max_recovery_rounds <= 8:
@@ -362,6 +393,11 @@ class Scheduler:
         if len(self.tasks)-len(retired)>max_tasks: raise ValueError("active task limit exceeded")
         admission(self.tasks,self.checks,repository,strict_checks,retired)
         self.approved_checks=(expected_config or {}).get("approved_requirement_checks",{}) if resume_existing else approved_requirement_checks(check_approval,self.requirements or [],self.checks,active_plan(self.tasks,retired))
+        self.allow_unverified=allow_unverified
+        enforce_feasibility(self.tasks,self.checks,repository,self.requirements,self.approved_checks,reviewed=reviewer is not None,retired=retired,allow_unverified=allow_unverified)
+        self.check_seals=seal_check_config(self.checks,repository)
+        if resume_existing and self.check_seals!=(expected_config or {}).get('check_seals',{}):
+            raise ValueError('approved test contract changed or legacy run lacks pinned tests; create a new run')
         if type(max_dispatches) is not int or not 1<=max_dispatches<=10000:
             raise ValueError('max dispatches must be 1 to 10000')
         if max_seconds is not None and (type(max_seconds) is not int or not 1<=max_seconds<=86400):
@@ -409,7 +445,7 @@ class Scheduler:
                         'objective':self.objective,'requirements':self.requirements,'workers':self.workers,
                         'max_recovery_rounds':self.max_recovery_rounds,'max_tasks':self.max_tasks,
                         'max_historical_tasks':self.max_historical_tasks,'recovery_review_attempts':self.recovery_review_attempts,
-                        'approved_requirement_checks':self.approved_checks,
+                        'approved_requirement_checks':self.approved_checks,'check_seals':self.check_seals,'allow_unverified':self.allow_unverified,
                         'max_dispatches':self.max_dispatches,'checks':self.checks,'repository':self.repository,
                         'invariants':list(self.invariants),'strict_checks':self.strict_checks,
                         'options':configuration})
@@ -468,7 +504,7 @@ class Scheduler:
             before=patch_bytes(repo)
             atomic_bytes(folder/'candidate.patch',before)
             ev=await execute_checks(self.checks['integration'],repo,folder/'checks',
-                 {'artifact_sha256':digest(before),'inputs':bindings,'check_target':'@integration'}) if self.checks['integration'] else []
+                 {'artifact_sha256':digest(before),'inputs':bindings,'check_target':'@integration'},select_check_seals(self.check_seals,'@integration',self.checks['integration'])) if self.checks['integration'] else []
             after=patch_bytes(repo)
             if before!=after: raise WorkerFailure('integrity','integration checks changed candidate')
             atomic_bytes(folder/'integrated.patch',before)
@@ -560,6 +596,8 @@ class Scheduler:
                 retry = {k: previous[k] for k in ("attempt_id", "kind", "stage", "message")}
                 if previous.get("worker_message"):
                     retry["previous_worker_message"] = previous["worker_message"]
+                if previous.get('executable_checks'):
+                    retry['executable_checks']=previous['executable_checks'][:16]
                 if resume:
                     retry["mode"] = "resume_exact_session"
                 else:
@@ -627,8 +665,21 @@ class Scheduler:
                 raise WorkerFailure('verification','operator verification policy requires an executable check')
             if self.strict_checks and task.get('mode')=='patch' and not checks and not self.checks['integration']:
                 raise WorkerFailure('verification','operator verification policy requires a task or integration check')
-            evidence=await execute_checks(checks,work/'repo' if task.get('mode')=='patch' else work,base/'checks',
-                {'artifact_sha256':sha,'contract_sha256':contract_digest(task),'inputs':inputs,'attempt_id':attempt_id,'check_target':name}) if checks else []
+            # Never execute repository checks from a worker-controlled checkout or .git config.
+            # Reconstruct the submitted candidate in a fresh checkout before applying protected tests.
+            verifier_cwd=work
+            if checks and task.get('mode')=='patch':
+                verifier_cwd=base/'verification-repo'
+                checkout(self.repository,verifier_cwd)
+                for dep in ancestors_order(self.tasks,task['depends_on']):
+                    if self.tasks[dep].get('mode')=='patch':
+                        apply_patch(verifier_cwd,read_revision(self.root,revision(self.state.db,dep)))
+                commit_inputs(verifier_cwd)
+                apply_patch(verifier_cwd,data)
+            evidence=await execute_checks(checks,verifier_cwd,base/'checks',
+                {'artifact_sha256':sha,'contract_sha256':contract_digest(task),'inputs':inputs,'attempt_id':attempt_id,'check_target':name},select_check_seals(self.check_seals,name,checks)) if checks else []
+            if checks and task.get('mode')=='patch' and patch_bytes(verifier_cwd)!=data:
+                raise WorkerFailure('integrity','independent executable checks modified candidate')
             if digest(artifact_bytes(work,task['artifact']))!=sha or (task.get('mode')=='patch' and patch_bytes(repo)!=data):
                 raise WorkerFailure('integrity','executable checks modified candidate')
             for dep in task['depends_on']:
@@ -680,7 +731,7 @@ class Scheduler:
 
     def packet(self, failures):
         rows = self.state.rows()
-        return {"objective": self.objective, "requirements": self.requirements, "mandatory_invariants":list(self.invariants), "recovery_round": self.rounds, "max_tasks": self.max_tasks,
+        return {"objective": self.objective, "requirements": self.requirements, "repository": self.repository, "mandatory_invariants":list(self.invariants), "recovery_round": self.rounds, "max_tasks": self.max_tasks,
                 "max_historical_tasks":self.max_historical_tasks,"active_tasks":sum(r["status"]!="SUPERSEDED" for r in rows.values()),
                 "historical_tasks":len(rows),
                 "max_recovery_rounds": self.max_recovery_rounds, "remaining_worker_dispatches": max(0,self.max_dispatches-dispatch_count(self.state.db)),
@@ -691,6 +742,7 @@ class Scheduler:
                           for n, r in rows.items()}}
 
     def extend_ledger(self, omissions, source):
+        previous={r['id']:dict(r) for r in (self.requirements or [])}
         ledger, additions=extend_requirements(self.requirements,omissions,self.objective)
         if additions:
             self.requirements=ledger
@@ -698,7 +750,7 @@ class Scheduler:
                 cfg=config_get(self.state.db,'runtime'); cfg['requirements']=ledger
                 config_set(self.state.db,'runtime',cfg)
                 config_set(self.state.db,'report_valid',False)
-                self.state.event(None,'requirements.extended',{'additions':additions,'source':source})
+                self.state.event(None,'requirements.extended',{'additions':additions,'source':source,'previous_verification_contracts':[previous[r['id']] for r in additions if r['id'] in previous]})
         return additions
 
     async def recover(self, failures, folder, *, final_review=None, diagnostics=None):
@@ -757,9 +809,10 @@ class Scheduler:
                 else:
                     try:
                         if needs_check_review(self.requirements,self.checks,self.strict_checks):
-                            test_review=await review_checks(self.reviewer,self.objective,self.requirements,plan,self.checks,folder/('check-review' if number==1 else f'check-review-{number}'))
+                            test_review=await review_checks(self.reviewer,self.objective,self.requirements,plan,self.checks,folder/('check-review' if number==1 else f'check-review-{number}'),repository=self.repository)
                             approval=approved_requirement_checks(test_review,self.requirements,self.checks,plan)
                         else: approval={}
+                        enforce_feasibility(proposed,self.checks,self.repository,self.requirements,approval,reviewed=True,retired=retired,allow_unverified=self.allow_unverified)
                         return response, validated, approval
                     except (PlanningError,ValueError,OSError) as exc:
                         last_rejection='independent recovery check review rejected: '+str(exc)
@@ -776,6 +829,7 @@ class Scheduler:
         live = self.state.rows()
         retired = recovery_retired(response) | {n for n,r in live.items() if r['status']=='SUPERSEDED'}
         admission(proposed,self.checks,self.repository,self.strict_checks,retired)
+        enforce_feasibility(proposed,self.checks,self.repository,self.requirements,self.approved_checks if approval is None else approval,reviewed=self.reviewer is not None,retired=retired,allow_unverified=self.allow_unverified)
         if any(live[n]['status']!='DONE' for n in recovery_roots(response)):
             raise ValueError('stale upstream repair decision')
         for n in (changed|abandoned if final else batch):
@@ -799,7 +853,8 @@ class Scheduler:
         review = facts['objective_review']
         integration=facts.get('integration') or {}
         integration_failure=integration.get('status')=='FAILED' and integration.get('actionable') is True
-        if not integration_failure and (review.get('status') not in {'UNSATISFIED','CONFLICT','UNVERIFIED'} or 'coverage' not in review):
+        incomplete=review.get('event')=='INCOMPLETE_EXECUTION'
+        if not integration_failure and not incomplete and (review.get('status') not in {'UNSATISFIED','CONFLICT','UNVERIFIED'} or 'coverage' not in review):
             return False
         self.extend_ledger(review.get('omissions',[]),'final_acceptance')
         facts['requirements']=self.requirements
@@ -810,14 +865,14 @@ class Scheduler:
         if integration_failure:
             review={'status':'UNSATISFIED','event':'INTEGRATION_FAILURE','reason':integration.get('reason'),
                     'implicated_tasks':integration.get('implicated_tasks',[])}
-        batch = {n:{'attempt_id':r['attempt_id'],'status':r['status'],'kind':'INTEGRATION_FAILURE' if integration_failure else 'final_acceptance',
-                    'message':integration.get('reason') if integration_failure else 'Independent objective review rejected current outputs',
+        batch = {n:{'attempt_id':r['attempt_id'],'status':r['status'],'kind':'INTEGRATION_FAILURE' if integration_failure else ('INCOMPLETE_EXECUTION' if incomplete else 'final_acceptance'),
+                    'message':integration.get('reason') if integration_failure else ('Execution incomplete before verification' if incomplete else 'Independent objective review rejected current outputs'),
                     'artifact_sha256':r['artifact_sha']}
                  for n,r in self.state.rows().items() if r['status'] in {'DONE','FAILED','BLOCKED'}}
         if not batch: return False
         self.rounds += 1
         with self.state.db:
-            self.state.event(None,'decision.required',{'round':self.rounds,'source':'INTEGRATION_FAILURE' if integration_failure else 'final_acceptance','failures':batch})
+            self.state.event(None,'decision.required',{'round':self.rounds,'source':'INTEGRATION_FAILURE' if integration_failure else ('INCOMPLETE_EXECUTION' if incomplete else 'final_acceptance'),'failures':batch})
         try:
             response, validated, approval = await self.recover(batch,self.root/'recovery'/f'round-{self.rounds}',final_review=review,diagnostics=diagnostics)
             if not response['actions']:
@@ -877,7 +932,7 @@ class Scheduler:
                  "recovery_rounds": self.rounds, "verification_scope": "regular file, optional literal substring, SHA-256; not semantic correctness",
                  "tasks": {}, "recovery_decisions": [], "requirements": self.requirements,
                  "mandatory_invariants":list(self.invariants),"integration":self.integration,
-                 "approved_requirement_checks":self.approved_checks,
+                 "approved_requirement_checks":self.approved_checks,"check_seals":self.check_seals,
                  "dispatches_total":dispatch_count(self.state.db),"budget_exhausted":self.budget_exhausted}
         audit_budget = 131072
         for n, row in rows.items():
@@ -936,18 +991,16 @@ class Scheduler:
         facts["all_structural_checks_passed"] = self.report_ok
         # Contracts and the independent requirement ledger are authoritative. Filename and content
         # heuristics are conservative legacy backstops, never exemptions from behavioral evidence.
-        code_suffixes={'.py','.pyw','.js','.jsx','.ts','.tsx','.mjs','.cjs','.c','.cc','.cpp','.cxx','.h','.hpp','.rs','.go','.java','.kt','.swift','.sh','.rb','.php','.cs','.sql','.ipynb'}
         def behavioral(n,t):
             excerpt=facts['tasks'][n].get('artifact_excerpt','')
-            return (t.get('verification') in {'behavioral','uncertain'} or t.get('mode')=='patch'
-                    or Path(t['artifact']).suffix.lower() in code_suffixes or excerpt.startswith('#!')
+            return (requires_behavioral_task(t) or excerpt.startswith('#!')
                     or bool(re.search(r'(?mi)^```(?:python|py|bash|sh|javascript|typescript|cpp|c\+\+|rust|java|go|sql)\s*$',excerpt)))
         missing_checks=[n for n,t in self.tasks.items() if facts['tasks'][n]['status']=='DONE' and behavioral(n,t)
-                        and not has_behavioral_evidence(facts['tasks'][n],self.integration)]
+                        and not has_behavioral_evidence(facts['tasks'][n],self.integration,self.check_seals)]
         integration_failure=(self.integration or {}).get('status')=='FAILED' and (self.integration or {}).get('actionable') is True
         if self.repository is not None and not self.checks['integration']:
             missing_checks.append('repository integration')
-        if any(r.get('verification') in {'behavioral','uncertain'} for r in (self.requirements or [])) and not any(has_behavioral_evidence(t,self.integration) for t in facts['tasks'].values()):
+        if any(r.get('verification') in {'behavioral','uncertain'} for r in (self.requirements or [])) and not any(has_behavioral_evidence(t,self.integration,self.check_seals) for t in facts['tasks'].values()):
             missing_checks.append('behavioral requirements')
         facts['missing_behavioral_checks']=missing_checks
         # Persist authoritative facts before calling a model so synthesis failure cannot erase the result.
@@ -960,6 +1013,16 @@ class Scheduler:
                                        'error':self.integration['reason']}
             atomic_json(self.root/'report.json',report)
             if allow_repair and await self.repair_final(facts): return True
+        # Incomplete repository execution is actionable before integration is possible.
+        # Do not confuse unavailable tests or failed integrity with an implementation blocker.
+        incomplete=bool(self.repository and self.checks['integration'] and not self.integration and any(
+            r['status']=='FAILED' and (self.state.last_failure(n) or {}).get('kind') not in {'environment','integrity'}
+            for n,r in rows.items()))
+        if incomplete and allow_repair:
+            self.objective_ok=False
+            facts['objective_review']={'status':'UNSATISFIED','event':'INCOMPLETE_EXECUTION','scope':'Repository execution incomplete before integration.'}
+            atomic_json(self.root/'report.json',report)
+            if await self.repair_final(facts): return True
         if self.reviewer is not None and not self.budget_exhausted and not missing_checks and not integration_failure:
             try:
                 result = await self.reviewer.final(self.objective, self.requirements, facts, self.root / ("objective-review"+self.report_folder_suffix), retrieve=lambda request:self.retrieve_evidence(facts,request))
@@ -978,7 +1041,7 @@ class Scheduler:
             except Exception as exc:
                 facts["objective_review"] = {"status":"UNVERIFIED","scope":"Independent objective review did not complete.","error":(str(exc) or type(exc).__name__)[:2000]}
             self.objective_ok = facts["objective_review"]["status"] == "REVIEWED_SATISFIED"
-        if not integration_failure and ((self.reviewer is not None and (self.budget_exhausted or missing_checks)) or (missing_checks and (self.repository is not None or any(t.get('verification') in {'behavioral','uncertain'} for t in self.tasks.values())))):
+        if not integration_failure and ((self.reviewer is not None and (self.budget_exhausted or missing_checks)) or missing_checks):
             self.objective_ok=False
             if missing_checks:
                 facts['objective_review']={'status':'UNVERIFIED','scope':'Behavioral evidence required for executable-code and repository objectives.',
@@ -990,6 +1053,7 @@ class Scheduler:
         if self.reviewer is not None and facts['objective_review'].get('omissions'):
             self.extend_ledger(facts['objective_review']['omissions'],'final_acceptance')
             facts['requirements']=self.requirements
+            self.objective_ok=False
         atomic_json(self.root / "report.json", report)
         if allow_repair and not integration_failure and self.objective_ok is False and await self.repair_final(facts):
             return True
@@ -1102,7 +1166,14 @@ class Scheduler:
                             self.budget_exhausted=True
                             self.state.transition(name,'READY','FAILED','global dispatch budget exhausted')
                             continue
-                        admission(self.tasks,self.checks,self.repository,self.strict_checks,{n for n,r in self.state.rows().items() if r['status']=='SUPERSEDED'})
+                        retired_now={n for n,r in self.state.rows().items() if r['status']=='SUPERSEDED'}
+                        admission(self.tasks,self.checks,self.repository,self.strict_checks,retired_now)
+                        # Pending independent recovery review can update approvals; do not dispatch against an incomplete ledger.
+                        blockers=verification_blockers(self.tasks,self.checks,self.repository,self.requirements,self.approved_checks,reviewed=self.reviewer is not None,retired=retired_now)
+                        if blockers and not self.allow_unverified:
+                            if decision_future is not None: continue
+                            self.state.transition(name,'READY','FAILED','verification unavailable before dispatch: '+', '.join(blockers))
+                            continue
                         resources=self.tasks[name].get('resources',[])
                         leased={r[0] for r in self.state.db.execute('SELECT resource FROM leases')}
                         if set(resources)&leased: continue
@@ -1125,7 +1196,7 @@ class Scheduler:
                                 else: self.integration=await asyncio.wait_for(self.integrate(),max(.001,self.deadline-time.time()))
                             except asyncio.TimeoutError:
                                 self.budget_exhausted=True; self.integration={'status':'FAILED','reason':'execution deadline exceeded'}
-                        if self.lifecycle is not None or self.repository is not None or self.budget_exhausted or self.strict_checks or any(self.checks['tasks'].values()) or any(t.get('verification') in {'behavioral','uncertain'} for t in self.tasks.values()):
+                        if self.lifecycle is not None or self.repository is not None or self.budget_exhausted or self.strict_checks or any(self.checks['tasks'].values()) or any(requires_behavioral_task(t) for t in self.tasks.values()):
                             # No semantic success after a deadline. Preserve a mechanical fallback report.
                             if self.deadline is None or self.budget_exhausted:
                                 if await self.final_report(rows,allow_repair=not self.budget_exhausted): continue
@@ -1167,6 +1238,7 @@ def execution_options(command):
     command.add_argument('--repo', type=Path, help='Pin a local Git repository; patch tasks use isolated checkouts')
     command.add_argument('--checks', type=Path, help='Trusted operator-authored JSON executable check configuration')
     command.add_argument('--allow-local-tests', action='store_true', help='Authorize checks with your local process permissions')
+    command.add_argument('--allow-unverified',action='store_true',help='Explicitly allow work without mandatory checks; result cannot be accepted as verified')
     command.add_argument('--strict-checks', action='store_true', help='Require executable task checks, or integration checks for patch tasks')
     command.add_argument('--second-reviewer-model', help='Independent final review veto using this authorized model')
     command.add_argument('--max-historical-tasks',type=int,default=256,help='Lifetime unique task creation limit, including superseded tasks')
@@ -1202,7 +1274,7 @@ def execution_kwargs(args, objective, *, lifecycle_enabled):
     options={k:getattr(args,k) for k in ('backend','model','terra_model','reviewer_model','second_reviewer_model','planning_timeout','semantic_attempts','sol_model','resume_workers','allow_local_tests')}
     options['lifecycle_enabled']=lifecycle_enabled
     return dict(checks=checks,repository=repo_config(args.repo) if args.repo else None,invariants=invariants,
-                max_dispatches=args.max_dispatches,max_seconds=args.max_seconds,strict_checks=args.strict_checks,
+                max_dispatches=args.max_dispatches,max_seconds=args.max_seconds,strict_checks=args.strict_checks,allow_unverified=args.allow_unverified,
                 max_historical_tasks=args.max_historical_tasks,recovery_review_attempts=args.recovery_review_attempts,
                 secondary_reviewer=ObjectiveReviewer(CodexPlanner(args.second_reviewer_model,args.planning_timeout),args.semantic_attempts) if args.second_reviewer_model else None,
                 configuration=options)
@@ -1242,7 +1314,7 @@ def resume_scheduler(root, *, authorize_tests=False):
         objective=cfg['objective'],requirements=cfg['requirements'],max_tasks=cfg['max_tasks'],max_recovery_rounds=cfg['max_recovery_rounds'],
         reviewer=reviewer,secondary_reviewer=second,checks=checks,repository=cfg['repository'],invariants=cfg['invariants'],
         max_dispatches=cfg['max_dispatches'],strict_checks=cfg['strict_checks'],resume_existing=True,configuration=cfg['options'],expected_config=cfg,
-        max_historical_tasks=cfg.get('max_historical_tasks',256),recovery_review_attempts=cfg.get('recovery_review_attempts',2))
+        max_historical_tasks=cfg.get('max_historical_tasks',256),recovery_review_attempts=cfg.get('recovery_review_attempts',2),allow_unverified=cfg.get('allow_unverified',False))
 
 
 def acceptance_integrity(root,state,*,require_report=False):
@@ -1269,7 +1341,7 @@ def acceptance_integrity(root,state,*,require_report=False):
     cfg=config_get(state.db,'runtime',{})
     last_control=state.db.execute("SELECT kind FROM events WHERE kind IN ('run.paused','run.resumed','run.reported') ORDER BY seq DESC LIMIT 1").fetchone()
     if last_control and last_control[0]=='run.paused': ok=False
-    needs_report=bool(require_report or required or retired or any(json.loads(r['spec']).get('verification') in {'behavioral','uncertain'} for r in rows.values()) or cfg.get('repository') or cfg.get('strict_checks') or any(cfg.get('checks',{}).get('tasks',{}).values()) or (cfg.get('options') or {}).get('lifecycle_enabled'))
+    needs_report=bool(require_report or required or retired or any(requires_behavioral_task(json.loads(r['spec'])) for r in rows.values()) or cfg.get('repository') or cfg.get('strict_checks') or any(cfg.get('checks',{}).get('tasks',{}).values()) or (cfg.get('options') or {}).get('lifecycle_enabled'))
     markdown=None
     if needs_report and (not event or not config_get(state.db,'report_valid',False)):
         print('Final acceptance is unverified (final review not committed or stale); resume the run.',file=sys.stderr)
@@ -1286,6 +1358,13 @@ def acceptance_integrity(root,state,*,require_report=False):
             if any(r['status']=='DONE' and facts['tasks'][n].get('revision_id')!=revision(state.db,n)['revision_id'] for n,r in rows.items()):
                 raise ValueError('report does not bind current active revisions')
             if retired and record.get('objective_ok') is not True: ok=False
+            seals=cfg.get('check_seals',{})
+            if facts.get('check_seals',{})!=seals: raise ValueError('report does not bind approved test manifests')
+            if cfg.get('checks',{}).get('integration') or any(cfg.get('checks',{}).get('tasks',{}).values()):
+                if not seals: raise ValueError('legacy run lacks approved test manifests; create a new run')
+                if ok:
+                    records=[c for t in facts['tasks'].values() if t['status']=='DONE' for c in t.get('executable_checks',[])] + (facts.get('integration') or {}).get('checks',[])
+                    if not records or any(not sealed_check_matches(c,seals) for c in records): raise ValueError('sealed test evidence invalid')
             requirements=cfg.get('requirements') or []
             if record.get('objective_ok') is True:
                 if facts.get('requirements')!=cfg.get('requirements'):
@@ -1378,10 +1457,11 @@ def amend_run(root,plan,new_objective,reason,affected):
                 if plan_rejection(verdict): raise PlanningError('amended plan rejected: '+plan_rejection(verdict))
                 approved={}
                 if needs_check_review(req,cfg['checks'],cfg['strict_checks']):
-                    approval=await review_checks(reviewer,new_objective,req,reviewed_plan,cfg['checks'],folder/'check-review')
+                    approval=await review_checks(reviewer,new_objective,req,reviewed_plan,cfg['checks'],folder/'check-review',repository=cfg['repository'])
                     approved=approved_requirement_checks(approval,req,cfg['checks'],reviewed_plan)
                 return req,approved
             reqs,cfg['approved_requirement_checks']=asyncio.run(review())
+        enforce_feasibility(new,validate_checks(cfg['checks']),cfg['repository'],reqs,cfg.get('approved_requirement_checks'),reviewed=opts.backend=='codex',retired=retired,allow_unverified=cfg.get('allow_unverified',False))
         reconcile(state)
         previous=cfg['objective']; cfg['objective']=new_objective; cfg['requirements']=reqs
         cfg['options']['lifecycle_enabled']=True
@@ -1417,6 +1497,7 @@ def main():
     plan_command = sub.add_parser("plan", help="Generate a plan without starting workers")
     planning_options(plan_command)
     plan_command.add_argument("--plan-dir", type=Path, required=True)
+    plan_command.add_argument('--repo',type=Path,help='Pin a local repository snapshot for read-only planning')
     plan_command.add_argument("--reviewer-model", help="Optional independent objective-review model")
     start = sub.add_parser("start", help="Plan a natural-language objective and execute it")
     planning_options(start)
@@ -1432,6 +1513,7 @@ def main():
     report_cmd.add_argument("run_dir", type=Path)
     design=sub.add_parser('design-checks',help='Generate independent executable test proposals for operator review; does not run them')
     design.add_argument('objective'); design.add_argument('plan',type=Path); design.add_argument('--out-dir',type=Path,required=True)
+    design.add_argument('--repo',type=Path,help='Pin repository context for test design')
     design.add_argument('--reviewer-model'); design.add_argument('--planning-timeout',type=int,default=180)
     pause=sub.add_parser('pause',help='Stop dispatching and checkpoint after active work settles')
     pause.add_argument('run_dir',type=Path)
@@ -1452,7 +1534,7 @@ def main():
             if args.planning_timeout<1: raise ValueError('invalid timeout')
             plan={'tasks':list(validate_plan(read_json_file(args.plan)).values())}
             args.out_dir.mkdir(parents=True,exist_ok=False)
-            result=asyncio.run(design_checks(ObjectiveReviewer(CodexPlanner(args.reviewer_model,args.planning_timeout)),args.objective,plan,args.out_dir))
+            result=asyncio.run(design_checks(ObjectiveReviewer(CodexPlanner(args.reviewer_model,args.planning_timeout)),args.objective,plan,args.out_dir,repository=repo_config(args.repo) if args.repo else None))
             print(json.dumps(result['checks'],indent=2))
             print('Proposed checks only; inspect them before authorizing execution.',file=sys.stderr)
             return 0
@@ -1502,6 +1584,7 @@ def main():
                 kwargs=execution_kwargs(args,getattr(args,'objective',getattr(args,'terra_objective',None)),lifecycle_enabled=(args.command=='start' or bool(getattr(args,'terra_objective',None))))
                 if args.command=='start': args.objective=with_invariants(args.objective,kwargs['invariants'])
                 elif args.terra_objective: args.terra_objective=with_invariants(args.terra_objective,kwargs['invariants'])
+            if args.command=='plan' and args.repo: kwargs['repository']=repo_config(args.repo)
             if args.backend == "codex" and not shutil.which("codex"):
                 raise ValueError("Codex CLI is not installed or not on PATH")
             if args.command in {"plan", "start"}:
@@ -1536,8 +1619,10 @@ def main():
                 if args.command == "plan":
                     print(json.dumps(plan, indent=2))
                     return 0
+                if record.get('repository_snapshot'): kwargs['repository']=record['repository_snapshot']
+                enforce_feasibility(validate_plan(plan),kwargs['checks'],kwargs.get('repository'),record.get('requirements'),allow_unverified=kwargs.get('allow_unverified',False))
                 if reviewer is not None and needs_check_review(record['requirements'],kwargs['checks'],kwargs.get('strict_checks')):
-                    kwargs['check_approval']=asyncio.run(review_checks(reviewer,args.objective,record['requirements'],plan,kwargs['checks'],plan_dir/'check-review'))
+                    kwargs['check_approval']=asyncio.run(review_checks(reviewer,args.objective,record['requirements'],plan,kwargs['checks'],plan_dir/'check-review',repository=kwargs.get('repository')))
                 adapter = MockAdapter() if args.backend == "mock" else CodexAdapter(args.model, resume_workers=args.resume_workers)
                 scheduler = Scheduler(args.run_dir, plan, adapter, args.workers,
                                       prepared_root=True, planning_record=record, lifecycle=make_lifecycle(args),
@@ -1563,8 +1648,9 @@ def main():
                             raise PlanningError("Independent review rejected manual plan: " + rejection)
                         return reqs
                     requirements = asyncio.run(review_manual())
+                    enforce_feasibility(validate_plan(manual_plan),kwargs['checks'],kwargs.get('repository'),requirements,allow_unverified=kwargs.get('allow_unverified',False))
                     if needs_check_review(requirements,kwargs['checks'],kwargs.get('strict_checks')):
-                        kwargs['check_approval']=asyncio.run(review_checks(reviewer,args.terra_objective,requirements,manual_plan,kwargs['checks'],args.run_dir/'planning/check-review'))
+                        kwargs['check_approval']=asyncio.run(review_checks(reviewer,args.terra_objective,requirements,manual_plan,kwargs['checks'],args.run_dir/'planning/check-review',repository=kwargs.get('repository')))
                 scheduler = Scheduler(args.run_dir, manual_plan, adapter, args.workers,
                                       lifecycle=make_lifecycle(args) if args.terra_objective else None,
                                       objective=args.terra_objective, max_tasks=args.max_tasks,

@@ -74,7 +74,7 @@ class EvidenceRecoveryTests(unittest.TestCase):
         class Patch(MockAdapter):
             async def execute(self,t,w,trace): (w/'repo/app.py').write_text('result=42\n')
         life=FinalLifecycle()
-        s,rows,facts=self.execute([task('a',artifact='a.patch',mode='patch')],Patch(),life,repository=repo_config(source))
+        s,rows,facts=self.execute([task('a',artifact='a.patch',mode='patch')],Patch(),life,repository=repo_config(source),allow_unverified=True)
         self.assertFalse(s.objective_ok);self.assertEqual(s.rounds,0);self.assertFalse(life.packets)
         self.assertIn('repository integration',facts['missing_behavioral_checks'])
         self.assertFalse(inspect_status(self.root)[1])
