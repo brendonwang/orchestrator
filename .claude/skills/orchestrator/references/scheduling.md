@@ -66,7 +66,7 @@ Declare `db.schema` with independent schema/contract checks and `db.runtime` wit
 
 ## Evidence freshness and future scheduler
 
-In V1.0.6, Terra uses the evidence binding and change-event rules in `protocol.md` and `verification.md`, section 7. Reconcile affected evidence at native event boundaries and before accepting the integrated candidate; avoid global retesting or polling. Dispatch only needed rechecks, sharing sufficient checks across affected gates. Prioritize revalidation by the affected critical path. Root Terra retains DONE/reopening authority; a record or test exit code alone cannot grant acceptance.
+In V1.0.7, Terra uses the evidence binding and change-event rules in `protocol.md` and `verification.md`, section 7. Reconcile affected evidence at native event boundaries and before accepting the integrated candidate; avoid global retesting or polling. Dispatch only needed rechecks, sharing sufficient checks across affected gates. Prioritize revalidation by the affected critical path. Root Terra retains DONE/reopening authority; a record or test exit code alone cannot grant acceptance.
 
 Migration contract for the eventual scheduler (design only; do not implement a runtime in this release):
 
@@ -132,6 +132,8 @@ Before dispatch compare feasible direct Terra, cohesive Luna and Ops plans using
 Use a warm idle Ops worker for related tasks if relevant context/resource access is valid and savings outweigh stale-context or capacity cost. Issue a fresh assignment identity/contract for each new outcome (profiles, modes/classes, pins, scopes, checks and resource disposition); a resume retains the correct task/attempt history. Reconcile liveness, actual active jobs, previous side effects, scope and target; release or transfer writes only after safe stop/isolation. Never inherit authority from the old task or assume a native handle retains browser access. Do not reuse an implementation contributor as a required independent verifier; no conflict with fresh Luna checks. Use a fresh capable worker and compact checkpoint if context is stale, unrelated, bloated or no native follow-up exists. Close when retaining it blocks useful capacity or no follow-up is justified; no idle polling or reservation. This is model-guided policy, not a lease manager or automatic scheduler.
 
 ## Wait, spawn or interrupt
+
+Reconcile all already-visible material deltas and batch safely READY dispatch in one decision pass using only supported host tools. Never wait for unrelated receipts when a critical gate is satisfied. Native tool serialization may still require separate model calls. Routine worker-local decisions need no Terra turn.
 
 Use the core event-driven root wait after handling available material receipts and dispatching all useful ready work. When Codex exposes a mailbox-aware `collaboration.wait_agent`, do not substitute `clock.sleep` or periodic `list_agents`; do not wait for an arbitrary full batch if a partial artifact can unlock work. A native wake is only a signal; handle actual messages, reconcile acceptance/ownership when needed, and avoid extra calls for facts already delivered. For incompatible or unavailable waiting, deadlines and recovery, use [root-waiting.md](root-waiting.md). This adds no scheduler or event infrastructure.
 

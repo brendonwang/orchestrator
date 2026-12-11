@@ -25,5 +25,14 @@
     "files": 75,
     "title": "v1.0.6 - Event-driven Terra waiting",
     "source": "recovered original native-install ZIP; Git commit reconstructed during publication"
+  },
+  {
+    "tag": "v1.0.7",
+    "asset": "orchestrator-v1.0.7.zip",
+    "sha256": "bf8db5740fc48190adfbb5e04a9bfaa1d3378550b84cce36e820faa2d831d9fc",
+    "size": 230909,
+    "files": 79,
+    "title": "v1.0.7 - Control-plane efficiency",
+    "source": "recovered original native-install ZIP; Git commit reconstructed during publication"
   }
 ]

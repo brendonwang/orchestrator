@@ -50,3 +50,8 @@ The root manually enforces the scheduling policy with native spawn/follow-up/wai
 ## Compact loading
 
 The root entrypoint contains the minimum operating policy. Do not eagerly read all references, reopen the skill in assigned agents, or copy root instructions into each assignment. Role TOMLs are self-contained for routine work without triggered policies. The entrypoint lists mandatory observable triggers: load the matching sections before the action, even when work was labeled routine. Supply the applicable sections to workers; request missing excerpts and recheck triggers on material changes. Specialized techniques/examples are optional when useful. Actual Codex token overhead, inherited context and caching depend on the client; this package changes instruction text, not native context injection.
+
+
+## V1.0.7 control-plane smoke
+
+Confirm final-result delivery, one authoritative receipt per phase, timely early material events, native wait, and supported dispatch batching. Measure actual root model calls; no host-level deduplication or parallel batch capability is assumed. Inspect same-identity conflicts and safe stop separately. See `benchmark.md` v1.0.7 scenarios.

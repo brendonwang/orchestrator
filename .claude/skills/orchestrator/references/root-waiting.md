@@ -1,4 +1,4 @@
-# Root waiting: capability and exceptional cases (v1.0.6)
+# Root waiting: capability and exceptional cases (v1.0.7; v1.0.6 waiting retained)
 
 Read only if the normal mailbox/join wait in SKILL.md is unavailable, incompatible with a real deadline, fails, or produces a material liveness/ownership ambiguity. Do not load this for every wait. This is instruction-driven policy; it installs no tool, background process or scheduler.
 
@@ -15,9 +15,9 @@ Read only if the normal mailbox/join wait in SKILL.md is unavailable, incompatib
 
 | Event | Required action |
 |---|---|
-| Material receipt or publication | Reconcile exact attempt, ownership, version, evidence and dependencies under Protocol. Unlock only eligible work. Batch already-available receipts. |
+| Material receipt or publication | Reconcile exact attempt, ownership, version, evidence and dependencies under Protocol. Unlock only eligible work. Batch already-available receipts and useful ready dispatch; do not delay an unlock to gather more. |
 | Worker final status only | Reconcile receipt and actual state when required; never count status alone as PASS/DONE. Request missing material evidence once if needed. |
-| Nonmaterial message/duplicate | Ignore it after minimal identity reconciliation; no ACK, global scan, repeated reference load, or status request. Re-enter event wait if blocked. |
+| Nonmaterial message/duplicate | Ignore unchanged duplicate content after checking identity/binding and changed native liveness; preserve conflicting or new evidence; no ACK, global scan, repeated reference load, or status request. Re-enter event wait if blocked. |
 | Steered user input | Apply changed requirements/objective/permissions under existing policy; stop or adjust affected work safely. |
 | Timeout, no updates | Not failure, not completion. Evaluate actual deadline or liveness/ownership ambiguity. If none, directly re-enter long event wait (no status sweep). Otherwise reconcile only the affected handle/state once, decide recovery or continue with a justified new checkpoint. |
 | Rejected/unsupported wait | Inspect actual schema once and correct a materially different call; if still unsupported choose bounded fallback or disclose blocker. No repeated identical retries. |
