@@ -1,0 +1,11 @@
+[
+  {
+    "tag": "v1.0.4",
+    "asset": "orchestrator-v1.0.4.zip",
+    "sha256": "32c00cb0303ebc6301a2927ff231c69828e4f22c4682d98b9552a6e018a4aa6b",
+    "size": 177743,
+    "files": 71,
+    "title": "v1.0.4 - Operational autonomy and protocol",
+    "source": "recovered original native-install ZIP; Git commit reconstructed during publication"
+  }
+]
