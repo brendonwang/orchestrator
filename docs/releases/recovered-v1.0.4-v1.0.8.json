@@ -7,5 +7,14 @@
     "files": 71,
     "title": "v1.0.4 - Operational autonomy and protocol",
     "source": "recovered original native-install ZIP; Git commit reconstructed during publication"
+  },
+  {
+    "tag": "v1.0.5",
+    "asset": "orchestrator-v1.0.5.zip",
+    "sha256": "6d1ad7ae3c871e16d9eff37e03df1e4e11ed0ab9fe07219158b640d787df4a1f",
+    "size": 199496,
+    "files": 73,
+    "title": "v1.0.5 - Capability-based Luna Ops",
+    "source": "recovered original native-install ZIP; Git commit reconstructed during publication"
   }
 ]
