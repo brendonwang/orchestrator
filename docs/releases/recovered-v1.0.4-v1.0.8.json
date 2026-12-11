@@ -16,5 +16,14 @@
     "files": 73,
     "title": "v1.0.5 - Capability-based Luna Ops",
     "source": "recovered original native-install ZIP; Git commit reconstructed during publication"
+  },
+  {
+    "tag": "v1.0.6",
+    "asset": "orchestrator-v1.0.6.zip",
+    "sha256": "60ac21af228a2e80b7ba11aa32f7ee3fdb5efe42fe41e11522e4e9946c249f8a",
+    "size": 211493,
+    "files": 75,
+    "title": "v1.0.6 - Event-driven Terra waiting",
+    "source": "recovered original native-install ZIP; Git commit reconstructed during publication"
   }
 ]
