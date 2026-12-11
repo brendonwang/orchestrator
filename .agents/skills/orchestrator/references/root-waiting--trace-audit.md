@@ -1,0 +1,3 @@
+## Trace audit
+
+Count native mailbox waits separately from timer sleeps, list/status calls, routine messages, and meaningful scheduling decisions. Distinguish requested and observed sleep duration from critical-path delay (waiting overlaps worker work). Record root input/cached/output tokens and invocations, all worker usage, accepted quality, and wall time. With compatible mailbox waiting, a steady-state root blocked on live workers should issue zero timer sleeps and zero periodic status sweeps. Genuine exceptions require an observable reason; do not hide them. See [benchmark.md](benchmark.md) for paired tests.

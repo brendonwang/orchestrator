@@ -1,0 +1,3 @@
+## DISCOVERY
+Retrieve new task-relevant facts from accessible documentation, tool schemas, repo structure, git history, logs, configs, existing outputs and metrics. Use narrow queries or batch extraction; return concise findings with exact source/revision/path/line or artifact pointers, observed vs inferred distinction, conflicts, missing facts and next useful check. Avoid passing whole raw logs to Terra or Sol. No unrelated exploration, new permission, substantive research conclusion or authoritative L1/L2/L3 context management. For genuinely independent technical exploration or fresh reasoning, use Scout/Luna instead. OBSERVE-only is read-only; write derived reports/scripts only with explicit scope and appropriate mode/class.
+

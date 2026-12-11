@@ -1,0 +1,4 @@
+## Operational delegation evaluation
+
+Compare direct Terra, one cohesive Luna Ops assignment and ordinary Luna on equivalent authorized tasks: a single `git init`/compact status check; multi-step repo initialization; a disposable GUI workflow (e.g. open/configure a Colab runtime using an authorized session); and noisy logs or repeated observations. Measure actual root/worker turns, observation/context tokens, cache effects when exposed, follow-on root cost, handoffs, elapsed time and accepted final state. Verify direct micro-actions do not trigger pointless delegation, observation-heavy work stays outside root context, missing worker tool access causes a disclosed safe fallback, and no extra approval or model escalation is fabricated. Test unexpected growth from one direct action into an iterative loop; require checkpointed handoff without duplicate side effects. Include failed attempts and compare equal acceptance; no savings claim without measurement.
+

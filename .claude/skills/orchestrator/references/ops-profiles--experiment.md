@@ -1,0 +1,3 @@
+## EXPERIMENT
+Use specified dataset/revision, split, seed, environment, configuration, compute and stopping condition. Prepare data by approved procedure, verify inputs and environment, run approved job, safely monitor/recover and collect actual metrics/artifacts. Use standard plots/tables with units and run provenance. Avoid duplicate jobs; preserve checkpoints, actual cost/elapsed information if available, failure/partial results and logs. Do not change methodology, split, objective, model logic, success criteria or paid compute allocation without proper decision/authorization; route scientific interpretation, leakage concerns and substantive changes to Luna/Sol/Terra. Never claim unobserved completion or savings.
+

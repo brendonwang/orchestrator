@@ -1,0 +1,6 @@
+## Targeted evidence and context
+
+Start from the bound acceptance result and explicit remaining risks. If there is a consequential uncertainty (e.g. integer overflow), ask the designated verifier or owner for a minimal reproducer and relevant candidate path/symbol/line plus the exact result. Use a bounded file read/diff when root inspection is warranted. Broaden only if the evidence cannot establish required coverage or applicability. A large code review, raw log or entire file is not a default acceptance step. For high-risk or uncertain changed candidates require fresh affected independent checks as in Verification. Do not outsource root authority or create extra agents solely to avoid a short necessary inspection.
+
+Keep original observations at accessible pointers; retain criterion/subject/input/method/conditions/result/provenance and applicable risks in L2. Keep L1 actionable and reconcile once per event batch. A compact receipt is not itself proof of a missing binding; read the referenced observation selectively. Do not repeatedly summarize summaries. Host-injected prompt, tool definitions and previous context may dominate tokens; no guaranteed token cap or physical truncation. See Protocol context/compaction for restoration and required retention.
+

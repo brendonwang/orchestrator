@@ -1,0 +1,3 @@
+## MAINTENANCE
+Require an explicit class B scope and transformation: exact version/metadata change, sync known canonical copies, format/lint autofix demonstrably mechanical, regenerate with approved tool, rename plus mechanical import update, or apply an approved mechanical patch. Inspect baseline and target set, preview when useful, do not overwrite other changes, review diff for only intended edits and run applicable tests. No semantic merge resolution, product logic change, speculative cleanup, protected verification edit or broad auto-fix with uncertain semantics. If behavior preservation is uncertain or risk rises, checkpoint and ask Terra for Luna; do not silently broaden the assignment. Return before/after revision or digests, diff scope and check outcomes.
+

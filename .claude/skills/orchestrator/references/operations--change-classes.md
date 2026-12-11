@@ -1,0 +1,10 @@
+### Change classes
+
+| Class | Authorized boundary |
+|---|---|
+| A: operational support code | Scoped scripts, parsers, diagnostic utilities, structured data transforms or automation supporting the assigned outcome; use approved scratch/output paths or expressly assigned tooling files. No hidden persistence or unrelated writes. Test utility behavior on small fixtures when applicable and verify its real result. |
+| B: mechanical maintenance | Explicitly authorized behavior-preserving changes with a defined transformation and write scope (e.g. version strings, formatting, generated files, synchronization, approved rename/import updates or a precise mechanical patch). Preview intended scope, inspect actual diff, execute applicable tests and report exact changed files/snapshot. Escalate semantic conflicts or uncertain behavior preservation rather than guessing. |
+| C: substantive engineering | New/changed product semantics, algorithms, security/permissions logic, architecture, nontrivial bug fixes, novel infrastructure design, substantive test/oracle or methodology changes. Assign to Luna or appropriate decision owner even if the edit is one line. Ops can reproduce and diagnose before handoff, not implement the change. |
+
+A/B require `OPERATE` or explicitly authorized recovery, correct ownership and an assignment that permits the relevant class and writes. Class B may touch specified source files but never protected source, shared contract or acceptance/oracle state; a profile or ability to run Bash does not grant permission. If a mechanical patch includes substantive behavior, the engineering owner must handle it; do not relabel it B. Treat uncertainty, sensitive paths, irreversible effects and required verification by actual risk, not the class. No protected acceptance modification, weakened test, arbitrary installation or security change. Ops can execute existing tests as evidence collection; required independent design and designated substantial/high-risk verification stay with eligible Luna under Verification. Report risk changes before proceeding.
+

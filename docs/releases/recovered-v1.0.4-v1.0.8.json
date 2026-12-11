@@ -34,5 +34,14 @@
     "files": 79,
     "title": "v1.0.7 - Control-plane efficiency",
     "source": "recovered original native-install ZIP; Git commit reconstructed during publication"
+  },
+  {
+    "tag": "v1.0.8",
+    "asset": "orchestrator-v1.0.8.zip",
+    "sha256": "2aa6f5c4314cddfc872a1ed23e8ffda1da63b27693b7edec0a22a668c3deafc1",
+    "size": 350812,
+    "files": 279,
+    "title": "v1.0.8 - Physical reference partition and single-delivery maintenance",
+    "source": "recovered original native-install ZIP; Git commit reconstructed during publication"
   }
 ]

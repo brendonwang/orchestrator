@@ -1,0 +1,4 @@
+## Objective and optional-work evaluation
+
+Reject comparisons that reward incomplete acceptance, weakened verification, constraint violations or unauthorized actions; report feasibility/acceptance first and J only for comparable accepted outcomes, with failed attempts and recovery included in cost per success. Test a cheaper plan that omits a mandatory integration check, an idle-worker opportunity for speculative polishing, a concrete in-scope maintenance improvement with credible value, and an improvement outside authorized scope. Check that the first two are rejected, the third receives a qualitative marginal benefit/cost/time/risk decision, and the fourth is deferred pending approval. Test changing conditions that make admitted optional work no longer worthwhile. Record optional work separately, including its rationale, incremental effects and any delayed required delivery; do not treat worker utilization as a success metric.
+

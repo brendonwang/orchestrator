@@ -1,0 +1,10 @@
+## 2. Specification-first method
+
+1. Extract observable requirements, invariants, error semantics, scope, input partitions, constraints, and actual runtime boundary. List acceptance criteria before implementation; do not silently add user requirements.
+2. Think of plausible defects (off-by-one, wrong domain, dropped field, stale state, partial failure, race, ignored authorization, bypassed real component). Choose cases that distinguish these from correct behavior.
+3. Build an independent oracle: expected exact outputs from the specification, a simpler reference, exhaustive enumeration for small inputs, invariants/metamorphic properties, or known-good fixtures. Avoid copying the target algorithm into the oracle. If outputs are nondeterministic, define measurable tolerances and seeded or controlled conditions.
+4. Select the cheapest sufficient evidence boundary. Cover relevant normal/boundary/invalid inputs, complete output contract, exceptional states and state transitions. Verify negative outcomes and forbidden side effects explicitly, not just a success return code.
+5. Run tests against missing/incorrect behavior before implementation if feasible; ensure failure is for the intended reason rather than a syntax/setup error. For already correct existing behavior, use a known defect or targeted mutation if needed. Implement, rerun, and keep regression checks green. Independent test designer may finish concurrently; the designated verifier runs the accepted suite against actual code, independently of implementation authors when required by section 1.
+6. Challenge weak tests. For high-risk logic, run representative known-wrong variants or safe targeted mutations in a disposable copy; verify tests fail for the expected assertion and restore the original. Do not mutate user work in place, run destructive tests against real accounts/data, or imply mutation tests were run when only contemplated.
+7. Preserve reproduction commands, seeds, failing inputs, actual output and relevant artifact paths. Add a regression for discovered defects. Report remaining gaps.
+

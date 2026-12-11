@@ -1,0 +1,6 @@
+## Decision batches and ownership
+
+At a material event, read only affected L2 records; reconcile all already visible changes; identify new hard gates, accept eligible candidates, choose scope changes and release useful ready work in the same pass. Batch native dispatch if exposed; otherwise consecutive calls with no intermediate planning messages where possible. Don't hold a ready task while waiting for unrelated receipts. If the host serializes tool calls/model turns, count actual calls rather than claiming atomic batching. Don't merge conflicting write scopes or break independent design/verification just to batch. Native cancellation/timeout is not safe transfer. A material change during acceptance invalidates affected uses under Protocol.
+
+Use a compact assignment with task/attempt/phase, goal, pins and dependency gate, write scope/authority, criteria/roles, relevant heading paths and stop condition. Existing records can supply unchanged facts when accessible. Specify exact owner and scope of A/B operational changes; never infer permissions from an omitted field. For ordinary local fixes, worker handles implementation/debugging/checks and reports only the resulting bound evidence. Avoid separate root acknowledgments, status inventories and follow-up microtasks.
+

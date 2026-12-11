@@ -1,0 +1,4 @@
+## Progressive-loading evaluation
+
+Check actual reference reads/assigned excerpts before actions, not claimed compliance. Compare an isolated routine parser fix (no risk trigger), a shared interface or persistent-state change initially labeled routine, a failed task handed to a fresh Luna, a contract change or interrupted worker, and a split or capacity-contention decision. Check that the corresponding sections load before the action; inject a newly discovered risk after dispatch and confirm the worker requests/reads the newly required section. Test inaccessible references and context loss. Record missing required loads, unnecessary loads, initial and subsequent instruction tokens where measured, and acceptance outcomes. Do not count loading every reference as success; require both trigger compliance and selective retrieval.
+

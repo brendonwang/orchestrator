@@ -1,0 +1,959 @@
+{
+  "benchmark.md": {
+    "intro": "# Benchmark Orchestrator against ordinary native agents\n\nUse only when measuring performance or asked for evaluation. No automatic telemetry service exists in this release.\n\nCompare on identical initial repository snapshots, requirements, acceptance tests, tool permissions, runtime and service tier. Use isolated working copies and the same authorized external resources. Within each host, include an ordinary single-agent baseline (appropriate model/effort), Luna-first Orchestrator, and optionally ordinary native multi-agent execution. For cross-host comparisons, keep acceptance and environment fixed and report host, resolved model IDs and effort. Do not assume equal effort labels or subscription quotas are comparable. Test a mix of small edits, independent feature work, hard reasoning, and integration/bug recovery. Run multiple comparable trials when feasible; disclose small samples and variability.\n\nCapture model/effort substitutions, native thread/turn counts if exposed, input/cached/output/reasoning usage when metered (avoid double-counting reasoning tokens already included in output), wall-clock, external compute/storage/tool cost, verification outcomes, rework, context duplication, and escalation outcomes. Distinguish actual billed cost from estimates using applicable rates and unknown quota consumption. Record optional lambda and calculate J only if C and T have meaningful consistent units. Do not compare successful cheap runs with failed expensive runs as equivalent deliverables; include pass rate and cost per successful completion. Record failures, unverified criteria, and test environment limits.\n\nEvaluate Luna Light against deterministic routing alone, low effort versus none where supported (Claude Code low versus no triage or medium), and medium/high Luna on representative tasks. Measure avoided wasted attempts, false escalations, missed hard tasks, extra triage cost, and completion quality. Keep provisional defaults until measurements justify changes; do not silently tune user lambda or promote every uncertain task. No claim of savings until measured.\n\n",
+    "sections": {
+      "Operational delegation evaluation": {
+        "own": [
+          "benchmark--operational-delegation-evaluation.md"
+        ],
+        "all": [
+          "benchmark--operational-delegation-evaluation.md",
+          "benchmark--v1-0-4-operational-autonomy-regression-scenarios.md"
+        ]
+      },
+      "V1.0.4 operational autonomy regression scenarios": {
+        "own": [
+          "benchmark--v1-0-4-operational-autonomy-regression-scenarios.md"
+        ],
+        "all": [
+          "benchmark--v1-0-4-operational-autonomy-regression-scenarios.md"
+        ]
+      },
+      "Task granularity evaluation": {
+        "own": [
+          "benchmark--task-granularity-evaluation.md"
+        ],
+        "all": [
+          "benchmark--task-granularity-evaluation.md"
+        ]
+      },
+      "Progressive-loading evaluation": {
+        "own": [
+          "benchmark--progressive-loading-evaluation.md"
+        ],
+        "all": [
+          "benchmark--progressive-loading-evaluation.md"
+        ]
+      },
+      "Objective and optional-work evaluation": {
+        "own": [
+          "benchmark--objective-and-optional-work-evaluation.md"
+        ],
+        "all": [
+          "benchmark--objective-and-optional-work-evaluation.md"
+        ]
+      },
+      "Artifact-level dependency evaluation": {
+        "own": [
+          "benchmark--artifact-level-dependency-evaluation.md"
+        ],
+        "all": [
+          "benchmark--artifact-level-dependency-evaluation.md"
+        ]
+      },
+      "Execution versus acceptance evaluation": {
+        "own": [
+          "benchmark--execution-versus-acceptance-evaluation.md"
+        ],
+        "all": [
+          "benchmark--execution-versus-acceptance-evaluation.md"
+        ]
+      },
+      "Evidence binding and incremental revalidation evaluation": {
+        "own": [
+          "benchmark--evidence-binding-and-incremental-revalidation-evaluation.md"
+        ],
+        "all": [
+          "benchmark--evidence-binding-and-incremental-revalidation-evaluation.md"
+        ]
+      },
+      "Verification responsibility evaluation": {
+        "own": [
+          "benchmark--verification-responsibility-evaluation.md"
+        ],
+        "all": [
+          "benchmark--verification-responsibility-evaluation.md"
+        ]
+      },
+      "Publication reconciliation and context evaluation": {
+        "own": [
+          "benchmark--publication-reconciliation-and-context-evaluation.md"
+        ],
+        "all": [
+          "benchmark--publication-reconciliation-and-context-evaluation.md"
+        ]
+      },
+      "V1.0.5 capability routing and Ops expansion regression scenarios": {
+        "own": [
+          "benchmark--v1-0-5-capability-routing-and-ops-expansion-regression-scenarios.md"
+        ],
+        "all": [
+          "benchmark--v1-0-5-capability-routing-and-ops-expansion-regression-scenarios.md"
+        ]
+      },
+      "V1.0.6 root waiting regression": {
+        "own": [
+          "benchmark--v1-0-6-root-waiting-regression.md"
+        ],
+        "all": [
+          "benchmark--v1-0-6-root-waiting-regression.md"
+        ]
+      },
+      "V1.0.7 control-plane regression": {
+        "own": [
+          "benchmark--v1-0-7-control-plane-regression.md"
+        ],
+        "all": [
+          "benchmark--v1-0-7-control-plane-regression.md"
+        ]
+      }
+    },
+    "order": [
+      "benchmark--operational-delegation-evaluation.md",
+      "benchmark--v1-0-4-operational-autonomy-regression-scenarios.md",
+      "benchmark--task-granularity-evaluation.md",
+      "benchmark--progressive-loading-evaluation.md",
+      "benchmark--objective-and-optional-work-evaluation.md",
+      "benchmark--artifact-level-dependency-evaluation.md",
+      "benchmark--execution-versus-acceptance-evaluation.md",
+      "benchmark--evidence-binding-and-incremental-revalidation-evaluation.md",
+      "benchmark--verification-responsibility-evaluation.md",
+      "benchmark--publication-reconciliation-and-context-evaluation.md",
+      "benchmark--v1-0-5-capability-routing-and-ops-expansion-regression-scenarios.md",
+      "benchmark--v1-0-6-root-waiting-regression.md",
+      "benchmark--v1-0-7-control-plane-regression.md"
+    ],
+    "original_sha256": "3944574f27df5e39c3b35152c03b0494afdfab1c08275f4b9317c588a89df39c"
+  },
+  "claude-setup.md": {
+    "intro": "# Claude Code installation and smoke check\n\nThis release uses native Claude Code skills and subagents. The root is Terra's logical role, not a second subagent. No Agent SDK, MCP service, custom runtime, experimental agent teams, usage-credit activation or permission bypass is required. Installing a skill alone does not register its custom agents or switch the root model.\n\n",
+    "sections": {
+      "Install": {
+        "own": [
+          "claude-setup--install.md"
+        ],
+        "all": [
+          "claude-setup--install.md"
+        ]
+      },
+      "Launch and role map": {
+        "own": [
+          "claude-setup--launch-and-role-map.md"
+        ],
+        "all": [
+          "claude-setup--launch-and-role-map.md"
+        ]
+      },
+      "Native lifecycle and permissions": {
+        "own": [
+          "claude-setup--native-lifecycle-and-permissions.md"
+        ],
+        "all": [
+          "claude-setup--native-lifecycle-and-permissions.md"
+        ]
+      },
+      "Local smoke check": {
+        "own": [
+          "claude-setup--local-smoke-check.md"
+        ],
+        "all": [
+          "claude-setup--local-smoke-check.md"
+        ]
+      },
+      "V1.0.7 control-plane smoke": {
+        "own": [
+          "claude-setup--v1-0-7-control-plane-smoke.md"
+        ],
+        "all": [
+          "claude-setup--v1-0-7-control-plane-smoke.md"
+        ]
+      }
+    },
+    "order": [
+      "claude-setup--install.md",
+      "claude-setup--launch-and-role-map.md",
+      "claude-setup--native-lifecycle-and-permissions.md",
+      "claude-setup--local-smoke-check.md",
+      "claude-setup--v1-0-7-control-plane-smoke.md"
+    ],
+    "original_sha256": "9cd5fb7993b16ca3ed641664f3a09a10937fa780c395cc7a9c8a151d4cda0b72"
+  },
+  "codex-setup.md": {
+    "intro": "# Codex installation and smoke check\n\nThis release is instruction-driven. It uses native Codex subagents, not an App Server scheduler, custom runtime, MCP service, background daemon, or additional dependency. The skill is complete by itself as instructions; custom roles must be copied into the native agent directory to activate their model settings. Do not assume that loading SKILL.md registers TOML agents or switches the root model.\n\n",
+    "sections": {
+      "Install": {
+        "own": [
+          "codex-setup--install.md"
+        ],
+        "all": [
+          "codex-setup--install.md"
+        ]
+      },
+      "Launch and use": {
+        "own": [
+          "codex-setup--launch-and-use.md"
+        ],
+        "all": [
+          "codex-setup--launch-and-use.md"
+        ]
+      },
+      "Local smoke check (requires an authenticated Codex installation)": {
+        "own": [
+          "codex-setup--local-smoke-check-requires-an-authenticated-codex-installation.md"
+        ],
+        "all": [
+          "codex-setup--local-smoke-check-requires-an-authenticated-codex-installation.md"
+        ]
+      },
+      "Limits": {
+        "own": [
+          "codex-setup--limits.md"
+        ],
+        "all": [
+          "codex-setup--limits.md"
+        ]
+      },
+      "Official reference links (checked 2026-11-30)": {
+        "own": [
+          "codex-setup--official-reference-links-checked-2026-11-30.md"
+        ],
+        "all": [
+          "codex-setup--official-reference-links-checked-2026-11-30.md"
+        ]
+      },
+      "Compact loading": {
+        "own": [
+          "codex-setup--compact-loading.md"
+        ],
+        "all": [
+          "codex-setup--compact-loading.md"
+        ]
+      },
+      "V1.0.7 control-plane smoke": {
+        "own": [
+          "codex-setup--v1-0-7-control-plane-smoke.md"
+        ],
+        "all": [
+          "codex-setup--v1-0-7-control-plane-smoke.md"
+        ]
+      }
+    },
+    "order": [
+      "codex-setup--install.md",
+      "codex-setup--launch-and-use.md",
+      "codex-setup--local-smoke-check-requires-an-authenticated-codex-installation.md",
+      "codex-setup--limits.md",
+      "codex-setup--official-reference-links-checked-2026-11-30.md",
+      "codex-setup--compact-loading.md",
+      "codex-setup--v1-0-7-control-plane-smoke.md"
+    ],
+    "original_sha256": "02844dbfc3b876f2397e9f0c9756e0f7a5378bf8a9723d0be1f5fda0dd5aee06"
+  },
+  "control-plane.md": {
+    "intro": "# Control-plane efficiency (v1.0.7)\n\nRead only the matching section when a receipt conflict, batching exception, targeted review or context recovery requires a decision. Core already defines ordinary operation; this file is not routine preload. All previous risk, evidence, scope and acceptance obligations still apply.\n\n",
+    "sections": {
+      "Receipt identity and delivery": {
+        "own": [
+          "control-plane--receipt-identity-and-delivery.md"
+        ],
+        "all": [
+          "control-plane--receipt-identity-and-delivery.md"
+        ]
+      },
+      "Decision batches and ownership": {
+        "own": [
+          "control-plane--decision-batches-and-ownership.md"
+        ],
+        "all": [
+          "control-plane--decision-batches-and-ownership.md"
+        ]
+      },
+      "Targeted evidence and context": {
+        "own": [
+          "control-plane--targeted-evidence-and-context.md"
+        ],
+        "all": [
+          "control-plane--targeted-evidence-and-context.md"
+        ]
+      },
+      "Example": {
+        "own": [
+          "control-plane--example.md"
+        ],
+        "all": [
+          "control-plane--example.md"
+        ]
+      }
+    },
+    "order": [
+      "control-plane--receipt-identity-and-delivery.md",
+      "control-plane--decision-batches-and-ownership.md",
+      "control-plane--targeted-evidence-and-context.md",
+      "control-plane--example.md"
+    ],
+    "original_sha256": "7d4f6019c8794fa74826cd102104979f8713c5a957536ce209122248829281ac"
+  },
+  "escalation.md": {
+    "intro": "# Evidence-driven escalation\n\nEscalate the smallest unresolved decision, not the whole task. Continue unaffected work. Applies to all coding, research, experimental, planning and integration problems.\n\n",
+    "sections": {
+      "Routing": {
+        "own": [
+          "escalation--routing.md"
+        ],
+        "all": [
+          "escalation--routing.md"
+        ]
+      },
+      "Default recovery pipeline": {
+        "own": [
+          "escalation--default-recovery-pipeline.md"
+        ],
+        "all": [
+          "escalation--default-recovery-pipeline.md"
+        ]
+      },
+      "Skip conditions and stop rules": {
+        "own": [
+          "escalation--skip-conditions-and-stop-rules.md"
+        ],
+        "all": [
+          "escalation--skip-conditions-and-stop-rules.md"
+        ]
+      },
+      "Cumulative evidence packet": {
+        "own": [
+          "escalation--cumulative-evidence-packet.md"
+        ],
+        "all": [
+          "escalation--cumulative-evidence-packet.md"
+        ]
+      }
+    },
+    "order": [
+      "escalation--routing.md",
+      "escalation--default-recovery-pipeline.md",
+      "escalation--skip-conditions-and-stop-rules.md",
+      "escalation--cumulative-evidence-packet.md"
+    ],
+    "original_sha256": "7b2a13c90eb7008777a27bdb4b0032904f760ff30e65e4a5cdaa2002e20d9659"
+  },
+  "operations.md": {
+    "intro": "# Luna Ops: operational ownership and recovery\n\nSections: [Routing and boundary](#routing-and-boundary) | [Assignment and authority](#assignment-and-authority) | [Execution and recovery](#execution-and-recovery) | [Monitoring](#monitoring) | [Checkpoint and handoff](#checkpoint-and-handoff) | [Worked examples](#worked-examples).\n\n",
+    "sections": {
+      "Routing and boundary": {
+        "own": [
+          "operations--routing-and-boundary.md"
+        ],
+        "all": [
+          "operations--routing-and-boundary.md",
+          "operations--change-classes.md"
+        ]
+      },
+      "Change classes": {
+        "own": [
+          "operations--change-classes.md"
+        ],
+        "all": [
+          "operations--change-classes.md"
+        ]
+      },
+      "Assignment and authority": {
+        "own": [
+          "operations--assignment-and-authority.md"
+        ],
+        "all": [
+          "operations--assignment-and-authority.md"
+        ]
+      },
+      "Execution and recovery": {
+        "own": [
+          "operations--execution-and-recovery--p01.md",
+          "operations--execution-and-recovery--p02.md"
+        ],
+        "all": [
+          "operations--execution-and-recovery--p01.md",
+          "operations--execution-and-recovery--p02.md"
+        ]
+      },
+      "Monitoring": {
+        "own": [
+          "operations--monitoring.md"
+        ],
+        "all": [
+          "operations--monitoring.md"
+        ]
+      },
+      "Checkpoint and handoff": {
+        "own": [
+          "operations--checkpoint-and-handoff.md"
+        ],
+        "all": [
+          "operations--checkpoint-and-handoff.md"
+        ]
+      },
+      "Worked examples": {
+        "own": [
+          "operations--worked-examples.md"
+        ],
+        "all": [
+          "operations--worked-examples.md"
+        ]
+      }
+    },
+    "order": [
+      "operations--routing-and-boundary.md",
+      "operations--change-classes.md",
+      "operations--assignment-and-authority.md",
+      "operations--execution-and-recovery--p01.md",
+      "operations--execution-and-recovery--p02.md",
+      "operations--monitoring.md",
+      "operations--checkpoint-and-handoff.md",
+      "operations--worked-examples.md"
+    ],
+    "original_sha256": "34ac319ce46cd6ceb509eb9c3ddbd2439ce3442a64319cc1399b93264f8f6ebc"
+  },
+  "ops-profiles.md": {
+    "intro": "# Luna Ops capability profiles\n\nSelect one or more profiles for the assignment. Default GENERAL for ordinary tool operation. Use the index and read only relevant sections. All profiles share the Operations loop, explicit OBSERVE/OPERATE/RECOVER authority, A/B/C change classes, ownership, test-first, evidence and escalation policies. These are behavioral instructions, not native roles, tool grants, independent-verifier qualifications or permission to widen scope. No automatic context manager or scheduler.\n\n| Profile | When to select | Section |\n|---|---|---|\n| GENERAL | Ordinary tool/session operation | [General](#general) |\n| AUTOMATION | Economical scoped operational scripting | [Automation](#automation) |\n| INFRA | Existing repo, environment, CI or deployment workflow | [Infra](#infra) |\n| DISCOVERY | Factual lookup, inspection and preprocessing | [Discovery](#discovery) |\n| MAINTENANCE | Explicit mechanical transformations | [Maintenance](#maintenance) |\n| QA | Execute defined checks, reproduce and collect evidence | [QA](#qa) |\n| EXPERIMENT | Execute approved research/ML procedure | [Experiment](#experiment) |\n| RELEASE | Assemble and validate deliverables | [Release](#release) |\n\n",
+    "sections": {
+      "GENERAL": {
+        "own": [
+          "ops-profiles--general.md"
+        ],
+        "all": [
+          "ops-profiles--general.md"
+        ]
+      },
+      "AUTOMATION": {
+        "own": [
+          "ops-profiles--automation.md"
+        ],
+        "all": [
+          "ops-profiles--automation.md"
+        ]
+      },
+      "INFRA": {
+        "own": [
+          "ops-profiles--infra.md"
+        ],
+        "all": [
+          "ops-profiles--infra.md"
+        ]
+      },
+      "DISCOVERY": {
+        "own": [
+          "ops-profiles--discovery.md"
+        ],
+        "all": [
+          "ops-profiles--discovery.md"
+        ]
+      },
+      "MAINTENANCE": {
+        "own": [
+          "ops-profiles--maintenance.md"
+        ],
+        "all": [
+          "ops-profiles--maintenance.md"
+        ]
+      },
+      "QA": {
+        "own": [
+          "ops-profiles--qa.md"
+        ],
+        "all": [
+          "ops-profiles--qa.md"
+        ]
+      },
+      "EXPERIMENT": {
+        "own": [
+          "ops-profiles--experiment.md"
+        ],
+        "all": [
+          "ops-profiles--experiment.md"
+        ]
+      },
+      "RELEASE": {
+        "own": [
+          "ops-profiles--release.md"
+        ],
+        "all": [
+          "ops-profiles--release.md"
+        ]
+      }
+    },
+    "order": [
+      "ops-profiles--general.md",
+      "ops-profiles--automation.md",
+      "ops-profiles--infra.md",
+      "ops-profiles--discovery.md",
+      "ops-profiles--maintenance.md",
+      "ops-profiles--qa.md",
+      "ops-profiles--experiment.md",
+      "ops-profiles--release.md"
+    ],
+    "original_sha256": "c712d989024ab9a3d91757fc07c0c580982d8b512a25407e538093c8148cf08f"
+  },
+  "protocol.md": {
+    "intro": "# Compact task, decision and evidence protocol\n\nSections: [Task record](#task-record) | [Task lifecycle and acceptance authority](#task-lifecycle-and-acceptance-authority) | [Tracked artifacts and dependency targets](#tracked-artifacts-and-dependency-targets) | [Publication event reconciliation](#publication-event-reconciliation) | [Evidence binding and change events](#evidence-binding-and-change-events) | [Assignment to Luna](#assignment-to-luna) | [Worker result (usually 60-150 tokens, expand for material risk)](#worker-result-usually-60-150-tokens-expand-for-material-risk) | [Operational assignments and events](#operational-assignments-and-events) | [Shared records and messages](#shared-records-and-messages) | [Context layers and compaction](#context-layers-and-compaction) | [Checkpoint](#checkpoint) | [Native capability and role defaults (only if needed)](#native-capability-and-role-defaults-only-if-needed).\n\nUse concise text and native plans; do not force serialization, a dashboard, or a database. Give each agent only relevant context. Store verbose output in accessible artifacts; return exact pointers. If an agent cannot access a file, pass only the required excerpt. No credentials or real sensitive data in handoffs or logs.\n\n",
+    "sections": {
+      "Task record": {
+        "own": [
+          "protocol--task-record.md"
+        ],
+        "all": [
+          "protocol--task-record.md"
+        ]
+      },
+      "Task lifecycle and acceptance authority": {
+        "own": [
+          "protocol--task-lifecycle-and-acceptance-authority--p01.md",
+          "protocol--task-lifecycle-and-acceptance-authority--p02.md"
+        ],
+        "all": [
+          "protocol--task-lifecycle-and-acceptance-authority--p01.md",
+          "protocol--task-lifecycle-and-acceptance-authority--p02.md",
+          "protocol--verification-role-record-only-non-default-assignments-or-material-risk.md"
+        ]
+      },
+      "Verification role record (only non-default assignments or material risk)": {
+        "own": [
+          "protocol--verification-role-record-only-non-default-assignments-or-material-risk.md"
+        ],
+        "all": [
+          "protocol--verification-role-record-only-non-default-assignments-or-material-risk.md"
+        ]
+      },
+      "Tracked artifacts and dependency targets": {
+        "own": [
+          "protocol--tracked-artifacts-and-dependency-targets.md"
+        ],
+        "all": [
+          "protocol--tracked-artifacts-and-dependency-targets.md",
+          "protocol--artifact-record-and-acceptance.md",
+          "protocol--publication-event-reconciliation.md",
+          "protocol--version-changes-and-targeted-invalidation.md"
+        ]
+      },
+      "Artifact record and acceptance": {
+        "own": [
+          "protocol--artifact-record-and-acceptance.md"
+        ],
+        "all": [
+          "protocol--artifact-record-and-acceptance.md"
+        ]
+      },
+      "Publication event reconciliation": {
+        "own": [
+          "protocol--publication-event-reconciliation.md"
+        ],
+        "all": [
+          "protocol--publication-event-reconciliation.md"
+        ]
+      },
+      "Version changes and targeted invalidation": {
+        "own": [
+          "protocol--version-changes-and-targeted-invalidation.md"
+        ],
+        "all": [
+          "protocol--version-changes-and-targeted-invalidation.md"
+        ]
+      },
+      "Evidence binding and change events": {
+        "own": [
+          "protocol--evidence-binding-and-change-events.md"
+        ],
+        "all": [
+          "protocol--evidence-binding-and-change-events.md"
+        ]
+      },
+      "Assignment to Luna": {
+        "own": [
+          "protocol--assignment-to-luna.md"
+        ],
+        "all": [
+          "protocol--assignment-to-luna.md"
+        ]
+      },
+      "Worker result (usually 60-150 tokens, expand for material risk)": {
+        "own": [
+          "protocol--worker-result-usually-60-150-tokens-expand-for-material-risk.md"
+        ],
+        "all": [
+          "protocol--worker-result-usually-60-150-tokens-expand-for-material-risk.md"
+        ]
+      },
+      "Operational assignments and events": {
+        "own": [
+          "protocol--operational-assignments-and-events--p01.md",
+          "protocol--operational-assignments-and-events--p02.md"
+        ],
+        "all": [
+          "protocol--operational-assignments-and-events--p01.md",
+          "protocol--operational-assignments-and-events--p02.md"
+        ]
+      },
+      "Shared records and messages": {
+        "own": [
+          "protocol--shared-records-and-messages.md"
+        ],
+        "all": [
+          "protocol--shared-records-and-messages.md"
+        ]
+      },
+      "Context layers and compaction": {
+        "own": [
+          "protocol--context-layers-and-compaction.md"
+        ],
+        "all": [
+          "protocol--context-layers-and-compaction.md"
+        ]
+      },
+      "Checkpoint": {
+        "own": [
+          "protocol--checkpoint.md"
+        ],
+        "all": [
+          "protocol--checkpoint.md"
+        ]
+      },
+      "Native capability and role defaults (only if needed)": {
+        "own": [
+          "protocol--native-capability-and-role-defaults-only-if-needed.md"
+        ],
+        "all": [
+          "protocol--native-capability-and-role-defaults-only-if-needed.md"
+        ]
+      }
+    },
+    "order": [
+      "protocol--task-record.md",
+      "protocol--task-lifecycle-and-acceptance-authority--p01.md",
+      "protocol--task-lifecycle-and-acceptance-authority--p02.md",
+      "protocol--verification-role-record-only-non-default-assignments-or-material-risk.md",
+      "protocol--tracked-artifacts-and-dependency-targets.md",
+      "protocol--artifact-record-and-acceptance.md",
+      "protocol--publication-event-reconciliation.md",
+      "protocol--version-changes-and-targeted-invalidation.md",
+      "protocol--evidence-binding-and-change-events.md",
+      "protocol--assignment-to-luna.md",
+      "protocol--worker-result-usually-60-150-tokens-expand-for-material-risk.md",
+      "protocol--operational-assignments-and-events--p01.md",
+      "protocol--operational-assignments-and-events--p02.md",
+      "protocol--shared-records-and-messages.md",
+      "protocol--context-layers-and-compaction.md",
+      "protocol--checkpoint.md",
+      "protocol--native-capability-and-role-defaults-only-if-needed.md"
+    ],
+    "original_sha256": "c137988523f4964c582809aaff4940dce1f200dc1e47370c09de162569c35197"
+  },
+  "root-waiting.md": {
+    "intro": "# Root waiting: capability and exceptional cases (v1.0.7; v1.0.6 waiting retained)\n\nRead only if the normal mailbox/join wait in SKILL.md is unavailable, incompatible with a real deadline, fails, or produces a material liveness/ownership ambiguity. Do not load this for every wait. This is instruction-driven policy; it installs no tool, background process or scheduler.\n\n",
+    "sections": {
+      "Choose the cheapest feasible blocking path": {
+        "own": [
+          "root-waiting--choose-the-cheapest-feasible-blocking-path.md"
+        ],
+        "all": [
+          "root-waiting--choose-the-cheapest-feasible-blocking-path.md"
+        ]
+      },
+      "Interpret returns without redundant inference": {
+        "own": [
+          "root-waiting--interpret-returns-without-redundant-inference.md"
+        ],
+        "all": [
+          "root-waiting--interpret-returns-without-redundant-inference.md"
+        ]
+      },
+      "Trace audit": {
+        "own": [
+          "root-waiting--trace-audit.md"
+        ],
+        "all": [
+          "root-waiting--trace-audit.md"
+        ]
+      }
+    },
+    "order": [
+      "root-waiting--choose-the-cheapest-feasible-blocking-path.md",
+      "root-waiting--interpret-returns-without-redundant-inference.md",
+      "root-waiting--trace-audit.md"
+    ],
+    "original_sha256": "fb23fc38774fec84b9a693e38bdbe9937cf4ad1e27e452347991f678e9a5dd09"
+  },
+  "scheduling.md": {
+    "intro": "# Scheduling and context policy\n\nSections: [Prioritization](#prioritization) | [Operational routing](#operational-routing) | [Dependency targets and readiness gates](#dependency-targets-and-readiness-gates) | [Evidence freshness and future scheduler](#evidence-freshness-and-future-scheduler) | [Adaptive decomposition](#adaptive-decomposition) | [Worker affinity and lifecycle](#worker-affinity-and-lifecycle) | [Wait, spawn or interrupt](#wait-spawn-or-interrupt) | [Examples](#examples) | [Integration ownership and objective details](#integration-ownership-and-objective-details).\n\nTerra applies these heuristics with native tools in Codex or Claude Code. There is no automatic queue runner. Use only as much bookkeeping as materially improves execution.\n\n",
+    "sections": {
+      "Prioritization": {
+        "own": [
+          "scheduling--prioritization.md"
+        ],
+        "all": [
+          "scheduling--prioritization.md"
+        ]
+      },
+      "Operational routing": {
+        "own": [
+          "scheduling--operational-routing.md"
+        ],
+        "all": [
+          "scheduling--operational-routing.md"
+        ]
+      },
+      "Dependency targets and readiness gates": {
+        "own": [
+          "scheduling--dependency-targets-and-readiness-gates.md"
+        ],
+        "all": [
+          "scheduling--dependency-targets-and-readiness-gates.md",
+          "scheduling--validate-the-blocking-graph.md",
+          "scheduling--example-database-layer-and-api.md"
+        ]
+      },
+      "Validate the blocking graph": {
+        "own": [
+          "scheduling--validate-the-blocking-graph.md"
+        ],
+        "all": [
+          "scheduling--validate-the-blocking-graph.md"
+        ]
+      },
+      "Example: database layer and API": {
+        "own": [
+          "scheduling--example-database-layer-and-api.md"
+        ],
+        "all": [
+          "scheduling--example-database-layer-and-api.md"
+        ]
+      },
+      "Evidence freshness and future scheduler": {
+        "own": [
+          "scheduling--evidence-freshness-and-future-scheduler--p01.md",
+          "scheduling--evidence-freshness-and-future-scheduler--p02.md",
+          "scheduling--evidence-freshness-and-future-scheduler--p03.md"
+        ],
+        "all": [
+          "scheduling--evidence-freshness-and-future-scheduler--p01.md",
+          "scheduling--evidence-freshness-and-future-scheduler--p02.md",
+          "scheduling--evidence-freshness-and-future-scheduler--p03.md"
+        ]
+      },
+      "Adaptive decomposition": {
+        "own": [
+          "scheduling--adaptive-decomposition.md"
+        ],
+        "all": [
+          "scheduling--adaptive-decomposition.md",
+          "scheduling--marginal-decomposition-rule.md",
+          "scheduling--planning-procedure.md",
+          "scheduling--example-authentication.md"
+        ]
+      },
+      "Marginal decomposition rule": {
+        "own": [
+          "scheduling--marginal-decomposition-rule.md"
+        ],
+        "all": [
+          "scheduling--marginal-decomposition-rule.md"
+        ]
+      },
+      "Planning procedure": {
+        "own": [
+          "scheduling--planning-procedure.md"
+        ],
+        "all": [
+          "scheduling--planning-procedure.md"
+        ]
+      },
+      "Example: authentication": {
+        "own": [
+          "scheduling--example-authentication.md"
+        ],
+        "all": [
+          "scheduling--example-authentication.md"
+        ]
+      },
+      "Worker affinity and lifecycle": {
+        "own": [
+          "scheduling--worker-affinity-and-lifecycle.md"
+        ],
+        "all": [
+          "scheduling--worker-affinity-and-lifecycle.md",
+          "scheduling--ops-routing-batching-and-warm-reuse.md"
+        ]
+      },
+      "Ops routing, batching and warm reuse": {
+        "own": [
+          "scheduling--ops-routing-batching-and-warm-reuse.md"
+        ],
+        "all": [
+          "scheduling--ops-routing-batching-and-warm-reuse.md"
+        ]
+      },
+      "Wait, spawn or interrupt": {
+        "own": [
+          "scheduling--wait-spawn-or-interrupt.md"
+        ],
+        "all": [
+          "scheduling--wait-spawn-or-interrupt.md"
+        ]
+      },
+      "Examples": {
+        "own": [
+          "scheduling--examples.md"
+        ],
+        "all": [
+          "scheduling--examples.md"
+        ]
+      },
+      "Integration ownership and objective details": {
+        "own": [
+          "scheduling--integration-ownership-and-objective-details.md"
+        ],
+        "all": [
+          "scheduling--integration-ownership-and-objective-details.md",
+          "scheduling--feasible-plans-first.md",
+          "scheduling--optional-work-admission.md"
+        ]
+      },
+      "Feasible plans first": {
+        "own": [
+          "scheduling--feasible-plans-first.md"
+        ],
+        "all": [
+          "scheduling--feasible-plans-first.md"
+        ]
+      },
+      "Optional work admission": {
+        "own": [
+          "scheduling--optional-work-admission.md"
+        ],
+        "all": [
+          "scheduling--optional-work-admission.md"
+        ]
+      }
+    },
+    "order": [
+      "scheduling--prioritization.md",
+      "scheduling--operational-routing.md",
+      "scheduling--dependency-targets-and-readiness-gates.md",
+      "scheduling--validate-the-blocking-graph.md",
+      "scheduling--example-database-layer-and-api.md",
+      "scheduling--evidence-freshness-and-future-scheduler--p01.md",
+      "scheduling--evidence-freshness-and-future-scheduler--p02.md",
+      "scheduling--evidence-freshness-and-future-scheduler--p03.md",
+      "scheduling--adaptive-decomposition.md",
+      "scheduling--marginal-decomposition-rule.md",
+      "scheduling--planning-procedure.md",
+      "scheduling--example-authentication.md",
+      "scheduling--worker-affinity-and-lifecycle.md",
+      "scheduling--ops-routing-batching-and-warm-reuse.md",
+      "scheduling--wait-spawn-or-interrupt.md",
+      "scheduling--examples.md",
+      "scheduling--integration-ownership-and-objective-details.md",
+      "scheduling--feasible-plans-first.md",
+      "scheduling--optional-work-admission.md"
+    ],
+    "original_sha256": "593a03414aee472c1386e341132d2a65fe4276026a1e71841ea7f8db213cded5"
+  },
+  "verification.md": {
+    "intro": "# Test design and verification\n\nSections: [Risk and ownership](#1-risk-and-ownership) | [Specification-first method](#2-specification-first-method) | [Evidence boundaries](#3-evidence-boundaries-not-a-numerical-score) | [Techniques](#4-test-technique-selection) | [Anti-patterns](#5-anti-patterns-and-stronger-alternatives) | [Acceptance](#6-protect-acceptance-and-report) | [Evidence binding](#7-evidence-binding-and-freshness).\n\nOptimize confidence in required behavior per unit of cost, not number of assertions or percentage coverage. Never replace an actual acceptance requirement with a weak proxy just because it is cheaper.\n\n",
+    "sections": {
+      "1. Risk and ownership": {
+        "own": [
+          "verification--risk-and-ownership.md"
+        ],
+        "all": [
+          "verification--risk-and-ownership.md",
+          "verification--independence-and-role-reuse.md"
+        ]
+      },
+      "Independence and role reuse": {
+        "own": [
+          "verification--independence-and-role-reuse.md"
+        ],
+        "all": [
+          "verification--independence-and-role-reuse.md"
+        ]
+      },
+      "2. Specification-first method": {
+        "own": [
+          "verification--specification-first-method.md"
+        ],
+        "all": [
+          "verification--specification-first-method.md"
+        ]
+      },
+      "3. Evidence boundaries (not a numerical score)": {
+        "own": [
+          "verification--evidence-boundaries-not-a-numerical-score.md"
+        ],
+        "all": [
+          "verification--evidence-boundaries-not-a-numerical-score.md"
+        ]
+      },
+      "4. Test technique selection": {
+        "own": [
+          "verification--test-technique-selection.md"
+        ],
+        "all": [
+          "verification--test-technique-selection.md"
+        ]
+      },
+      "5. Anti-patterns and stronger alternatives": {
+        "own": [
+          "verification--anti-patterns-and-stronger-alternatives.md"
+        ],
+        "all": [
+          "verification--anti-patterns-and-stronger-alternatives.md"
+        ]
+      },
+      "6. Protect acceptance and report": {
+        "own": [
+          "verification--protect-acceptance-and-report.md"
+        ],
+        "all": [
+          "verification--protect-acceptance-and-report.md"
+        ]
+      },
+      "7. Evidence binding and freshness": {
+        "own": [
+          "verification--evidence-binding-and-freshness.md"
+        ],
+        "all": [
+          "verification--evidence-binding-and-freshness.md",
+          "verification--capture-proportionate-to-risk.md",
+          "verification--applicability-and-economical-reuse.md"
+        ]
+      },
+      "Capture proportionate to risk": {
+        "own": [
+          "verification--capture-proportionate-to-risk.md"
+        ],
+        "all": [
+          "verification--capture-proportionate-to-risk.md"
+        ]
+      },
+      "Applicability and economical reuse": {
+        "own": [
+          "verification--applicability-and-economical-reuse.md"
+        ],
+        "all": [
+          "verification--applicability-and-economical-reuse.md"
+        ]
+      }
+    },
+    "order": [
+      "verification--risk-and-ownership.md",
+      "verification--independence-and-role-reuse.md",
+      "verification--specification-first-method.md",
+      "verification--evidence-boundaries-not-a-numerical-score.md",
+      "verification--test-technique-selection.md",
+      "verification--anti-patterns-and-stronger-alternatives.md",
+      "verification--protect-acceptance-and-report.md",
+      "verification--evidence-binding-and-freshness.md",
+      "verification--capture-proportionate-to-risk.md",
+      "verification--applicability-and-economical-reuse.md"
+    ],
+    "original_sha256": "888a0b18b689a5d9054ba98fc103fc898ac7dc8d6698c6415618353ba983f5ba"
+  }
+}

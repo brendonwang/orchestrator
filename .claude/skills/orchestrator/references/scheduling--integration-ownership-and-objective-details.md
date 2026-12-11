@@ -1,0 +1,6 @@
+## Integration ownership and objective details
+
+Use a single writer per shared file/resource including tests, manifests and migrations. Inspect existing changes; never revert others' work. Use explicitly authorized separate worktrees or disjoint paths and one Luna integration owner for conflicting patches. No uncoordinated branch operations, commits, pushes or permission changes. Close obsolete sessions to free shared capacity for scouts and escalation; no hard idle reserve. Keep independent work running during escalation.
+
+Total cost includes billed input/output/cached/reasoning usage (without double counting), compute, storage and external services. Handoffs, context duplication, observation/tool loops, incremental future root-context processing and rework contribute to cost and latency. Account for actual caching/compaction and avoid double counting already billed processing. The time term is project elapsed time, not summed worker minutes. Default lambda is provisional $0.05/min when dollars are meaningful; use zero for strict cost minimization. Honor live user preferences at the next scheduling decision. Use qualitative comparisons if reliable prices are unavailable; do not invent monetary equivalents for subscription quotas. No internal budget limits in this release.
+
