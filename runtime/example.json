@@ -1,0 +1,8 @@
+{
+  "tasks": [
+    {"id": "design", "objective": "Define the interface", "artifact": "contract.txt", "contains": "interface"},
+    {"id": "backend", "objective": "Implement the backend", "artifact": "backend.txt", "depends_on": ["design"]},
+    {"id": "frontend", "objective": "Implement the frontend", "artifact": "frontend.txt", "depends_on": ["design"]},
+    {"id": "integration", "objective": "Describe integration", "artifact": "integration.txt", "depends_on": ["backend", "frontend"]}
+  ]
+}
