@@ -11,6 +11,8 @@ import sys
 import uuid
 from pathlib import Path, PurePosixPath
 
+from terra import CodexPlanner, MockPlanner, create_plan
+
 
 TERMINAL = {"DONE", "FAILED", "BLOCKED"}
 
@@ -160,13 +162,20 @@ def artifact_bytes(workspace, relative):
 
 
 class Scheduler:
-    def __init__(self, root, plan, adapter, workers=2):
+    def __init__(self, root, plan, adapter, workers=2, *, prepared_root=False, planning_record=None):
         if type(workers) is not int or workers < 1:
             raise ValueError("workers must be positive")
         self.tasks = validate_plan(plan)
         self.root, self.adapter, self.workers = root.resolve(), adapter, workers
-        self.root.mkdir(parents=True, exist_ok=False)
+        if prepared_root:
+            if not self.root.is_dir():
+                raise ValueError("prepared run directory does not exist")
+        else:
+            self.root.mkdir(parents=True, exist_ok=False)
         self.state = State(self.root / "state.db", self.tasks)
+        if planning_record is not None:
+            with self.state.db:
+                self.state.event(None, "run.planned", planning_record)
 
     async def attempt(self, name, attempt_id):
         task = self.tasks[name]
@@ -255,6 +264,22 @@ def main():
     run.add_argument("--backend", choices=["mock", "codex"], default="mock")
     run.add_argument("--model")
     run.add_argument("--workers", type=int, default=2)
+    def planning_options(command):
+        command.add_argument("objective", help="Natural-language user objective")
+        command.add_argument("--backend", choices=["mock", "codex"], default="codex")
+        command.add_argument("--terra-model", help="Override the configured planner model")
+        command.add_argument("--max-tasks", type=int, default=12)
+        command.add_argument("--planning-attempts", type=int, default=2)
+        command.add_argument("--planning-timeout", type=int, default=180)
+
+    plan_command = sub.add_parser("plan", help="Generate a plan without starting workers")
+    planning_options(plan_command)
+    plan_command.add_argument("--plan-dir", type=Path, required=True)
+    start = sub.add_parser("start", help="Plan a natural-language objective and execute it")
+    planning_options(start)
+    start.add_argument("--run-dir", type=Path, required=True)
+    start.add_argument("--model", help="Override the configured worker model")
+    start.add_argument("--workers", type=int, default=2)
     status = sub.add_parser("status")
     status.add_argument("run_dir", type=Path)
     args = parser.parse_args()
@@ -266,8 +291,28 @@ def main():
         else:
             if args.backend == "codex" and not shutil.which("codex"):
                 raise ValueError("Codex CLI is not installed or not on PATH")
-            adapter = MockAdapter() if args.backend == "mock" else CodexAdapter(args.model)
-            scheduler = Scheduler(args.run_dir, json.loads(args.plan.read_text()), adapter, args.workers)
+            if args.command in {"plan", "start"}:
+                if args.planning_timeout < 1:
+                    raise ValueError("planning timeout must be positive")
+                if args.command == "start" and args.workers < 1:
+                    raise ValueError("workers must be positive")
+                planner = MockPlanner() if args.backend == "mock" else CodexPlanner(args.terra_model, args.planning_timeout)
+                if args.command == "plan":
+                    plan_dir = args.plan_dir
+                else:
+                    args.run_dir.mkdir(parents=True, exist_ok=False)
+                    plan_dir = args.run_dir / "planning"
+                plan, record = asyncio.run(create_plan(args.objective, plan_dir, planner, validate_plan,
+                                                        args.max_tasks, args.planning_attempts))
+                if args.command == "plan":
+                    print(json.dumps(plan, indent=2))
+                    return 0
+                adapter = MockAdapter() if args.backend == "mock" else CodexAdapter(args.model)
+                scheduler = Scheduler(args.run_dir, plan, adapter, args.workers,
+                                      prepared_root=True, planning_record=record)
+            else:
+                adapter = MockAdapter() if args.backend == "mock" else CodexAdapter(args.model)
+                scheduler = Scheduler(args.run_dir, json.loads(args.plan.read_text()), adapter, args.workers)
             rows = asyncio.run(scheduler.run())
         print(json.dumps(summary(rows), indent=2))
         return 0 if all(r["status"] == "DONE" for r in rows.values()) else 1
