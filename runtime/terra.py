@@ -199,16 +199,11 @@ async def create_plan(objective, folder, planner, validate_plan, max_tasks=12, m
                 response = strict_json(f.read(MAX_RESPONSE_BYTES + 1))
             plan = normalize_decision(response, max_tasks, validate_plan, repository)
             if reviewer is not None:
-                from objective import plan_rejection
+                from objective import plan_rejection, extend_requirements
                 review = await reviewer.plan(objective, requirements, plan, attempt / "objective-review")
                 rejection = plan_rejection(review)
                 if rejection:
-                    # Before a plan is accepted, append independently identified omissions; never delete requirements.
-                    for omission in review["omissions"]:
-                        if not any(r["requirement"] == omission["requirement"] and r["source_quote"] == omission["source_quote"] for r in requirements):
-                            if len(requirements) >= 32:
-                                raise PlanningError("Requirement ledger limit exceeded")
-                            requirements.append({"id": f"R{len(requirements) + 1}", **omission})
+                    requirements, _ = extend_requirements(requirements,review['omissions'],objective)
                     write_json(folder / "requirement-ledger.json", requirements)
                     raise PlanningError("Independent review rejected plan: " + rejection)
         except UnsupportedObjective as exc:

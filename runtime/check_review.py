@@ -62,6 +62,21 @@ def validate_adequacy(response, requirements, checks):
     return {**response,'accepted':adequate}
 
 
+def approved_requirement_checks(review, requirements, checks, plan):
+    if review is None: return {}
+    indexed=enumerate_checks(checks,plan)
+    raw={k:review[k] for k in ('coverage','adequacy','reason')}
+    verified=validate_adequacy(raw,requirements,indexed)
+    if not verified['accepted']: raise PlanningError('cannot approve inadequate executable evidence')
+    return {r['requirement_id']:[{'check_id':cid,**indexed[cid]} for cid in r['check_ids']]
+            for r in verified['coverage'] if r['status']=='covered'}
+
+
+def needs_check_review(requirements,checks,strict=False):
+    return strict or (any(r.get('verification') in {'behavioral','uncertain'} for r in (requirements or []))
+                      and bool(checks['integration'] or any(checks['tasks'].values())))
+
+
 async def design_checks(reviewer, objective, plan, folder):
     requirements=await reviewer.extract(objective,folder/'requirements')
     prompt=('You are an independent test designer, not the implementor. Propose executable behavioral checks against the original objective, including failure cases and edge cases. '

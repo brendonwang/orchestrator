@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from durability import atomic_json, hash_bytes
-from lifecycle import WorkerFailure
+from lifecycle import WorkerFailure, bounded_tail
 
 
 def validate_checks(config):
@@ -74,7 +74,10 @@ async def execute_checks(commands, cwd, folder, binding):
         except OSError as exc:
             error=f'test environment unavailable: {exc}'
         record={**binding,'argv':command['argv'],'returncode':code,'error':error,'passed':code==0 and error is None,
+                'check_id':f"{binding.get('check_target','unknown')}:{i}",'timeout':command['timeout'],
                 'stdout':stdout.name,'stderr':stderr.name,
+                'stdout_tail':bounded_tail(stdout,1200).decode(errors='replace'),
+                'stderr_tail':bounded_tail(stderr,1200).decode(errors='replace'),
                 'environment':{'python':sys.version.split()[0],'platform':sys.platform}}
         results.append(record)
         atomic_json(folder/'evidence.json',results)
@@ -83,7 +86,9 @@ async def execute_checks(commands, cwd, folder, binding):
             if stderr.is_file():
                 with stderr.open('rb') as f:
                     f.seek(max(0,stderr.stat().st_size-1200)); detail=f.read(1200).decode(errors='replace')
-            raise WorkerFailure('verification', f'executable check {i} failed (exit={code}, {error or ""}): {detail}')
+            failure=WorkerFailure('environment' if error and error.startswith('test environment unavailable:') else 'verification', f'executable check {i} failed (exit={code}, {error or ""}): {detail}')
+            failure.check_results=results
+            raise failure
     return results
 
 
