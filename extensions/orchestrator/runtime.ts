@@ -1,3 +1,4 @@
+import { type ConsultationPacket, evidencePrompt, extractEvidence, isSol, parseConsultationResult, questionKey, solPrompt, validatePacket } from "./consultation.ts";
 /**
  * Orchestration runtime: event-driven scheduler and automatic control loop.
  *
@@ -18,10 +19,11 @@
  * acceptance it must adjudicate, contradictions, drift, or plan completion.
  */
 import { TrialUsage } from "./usage.ts";
+import { attemptReport, bounded, taskReport, type Detail } from "./report.ts";
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync, realpathSync } from "node:fs";
+import { accessSync, constants, createWriteStream, existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { delimiter, join, relative, resolve } from "node:path";
 import { createWorktree, mergeWorktree, removeWorktree, type Worktree } from "./worktree.ts";
 import {
 	acceptanceGaps,
@@ -35,6 +37,7 @@ import {
 	checkScopes,
 	depPath,
 	depRevision,
+	digest,
 	after,
 	type Attempt,
 	type Completion,
@@ -101,7 +104,9 @@ export interface RuntimeEvent {
 
 export interface ConsultRequest {
 	role: string;
-	task: string;
+	task?: string;
+	consultation?: ConsultationPacket;
+	prepareEvidence?: boolean;
 	requiredTools?: string[];
 	worker?: string;
 	cwd?: string;
@@ -131,6 +136,26 @@ interface Waiter {
 
 const EST_DEFAULT_MS = 90_000;
 const MAX_INPUT_RESTARTS = 2;
+
+/** Resolve only a bare Python launcher, never rewrite arguments, paths or shell expressions. */
+export function pythonCheck(command: string, cwd: string, path = process.env.PATH): string {
+	const match = /^(\s*(?:PYTHONDONTWRITEBYTECODE=1\s+)?)(python3?)(?=\s|$)/.exec(command);
+	if (!match || path === undefined) return command;
+	const available = (name: string) => path.split(delimiter).some((dir) => {
+		const file = resolve(cwd, dir, name);
+		try {
+			accessSync(file, constants.X_OK);
+			return statSync(file).isFile();
+		} catch { return false; }
+	});
+	if (available(match[2])) return command;
+	if (match[2] === "python" && available("python3")) return match[0] + "3" + command.slice(match[0].length);
+	throw new LedgerError(`Missing check launcher ${match[2]} on PATH. Provide an available interpreter before dispatch.`);
+}
+
+function missingCommand(x: { exitCode: number; tail: string }) {
+	return x.exitCode === 127 && /(?:command not found|: not found|no such file or directory)/i.test(x.tail);
+}
 
 export class Runtime {
 	readonly ledger: Ledger;
@@ -437,6 +462,19 @@ export class Runtime {
 
 	async plan(plan: Plan & { route?: { strategy: "orchestrate" | "direct"; reason?: string } }, o: { strategy?: string; preview?: boolean } = {}): Promise<string> {
 		await this.init();
+		// Bind the actual command in the spec, worker brief and observed evidence.
+		plan = structuredClone(plan);
+		let substituted = false;
+		const prepare = (cmd: string) => {
+			const resolved = pythonCheck(cmd, this.cwd);
+			if (resolved !== cmd) substituted = true;
+			return resolved;
+		};
+		for (const task of plan.tasks ?? []) for (const c of task.criteria ?? task.acceptance ?? []) {
+			if (typeof c !== "string" && c.check) c.check = prepare(c.check);
+		}
+		plan.checks = plan.checks?.map((c) => typeof c === "string" ? prepare(c) : { ...c, check: prepare(c.check ?? c.text) });
+		const launcher = substituted ? " (python unavailable, using python3)" : "";
 		// Ablation: no independent review. Every task is routine; probes are off below.
 		if (this.config.verification === "off" && plan.tasks) plan = { ...plan, tasks: plan.tasks.map((t) => ({ ...t, risk: "routine" as const })) };
 		if (this.config.verification === "strict" && plan.tasks) {
@@ -452,7 +490,7 @@ export class Runtime {
 			// Do not run the route classifier, mutate the ledger, or feed an active scheduler.
 			const draft = structuredClone(this.snapshot!);
 			const events = ops.plan(draft, plan, { normalize: this.normalize, roles });
-			return [`preview v${draft.project.planVersion}: ${events}`, ...planWarnings(draft)].join("\n");
+			return [`preview v${draft.project.planVersion}: ${events}${launcher}`, ...planWarnings(draft)].join("\n");
 		}
 		const first = !Object.keys(this.snapshot!.tasks).length;
 		const gate = first ? await this.gate(plan, o.strategy) : undefined;
@@ -473,7 +511,7 @@ export class Runtime {
 		for (const g of granularity(this.econ, this.shape(Object.values(d.tasks).filter((t) => t.phase === "open"), d.project.checks.length), (t) => this.profileFor(t as Task))) warnings.push(g.text);
 		const ready = Object.values(d.tasks).filter((t) => taskState(d, t) === "READY").map((t) => t.id);
 		const order = criticalOrder(d, this.estimates(d));
-		let out = `plan v${d.project.planVersion}: ${ev}\nready: ${ready.join(",") || "-"} | critical order: ${order.slice(0, 12).join(" > ")}`;
+		let out = `plan v${d.project.planVersion}: ${ev}${launcher}\nready: ${ready.join(",") || "-"} | critical order: ${order.slice(0, 12).join(" > ")}`;
 		if (gate) out += `\nroute: ${gate.text}`;
 		if (warnings.length) out += `\nwarnings:\n- ${warnings.join("\n- ")}`;
 		return out;
@@ -555,12 +593,12 @@ export class Runtime {
 		let agreed = true;
 		let light = "";
 		const lr = this.roles.get("light");
-		if (!est.confident && lr && modelAllowed(this.modelOf(lr), this.config.models)) {
+		if (!est.confident && lr && !isSol(this.modelOf(lr)) && modelAllowed(this.modelOf(lr), this.config.models)) {
 			const lp = this.profiles.worker(`${this.modelOf(lr)}|${lr.thinking ?? "-"}`, lr.thinking);
 			const callJ = lp.turnCost.mean + e.lambdaPerSec * (lp.startupS.mean + lp.turnS.mean);
 			if (est.voi > callJ) {
 				const q = `Route this plan. Answer route: root if one strong agent should just do it directly, or route: small if delegating parallel parts to workers is clearly worth the coordination.\nEstimates: ${summary}.\nTasks:\n${shape.tasks.map((t) => `- ${t.id} [${taskSize(t)}, ${t.risk}] deps ${t.hard.join(",") || "-"}; ${t.criteria.length} criteria`).join("\n")}`;
-				light = await this.consult({ role: "light", task: q });
+				light = await this.consult({ role: "light", task: q }, undefined, "classifier");
 				const m = /route:\s*([\w-]+)/i.exec(light);
 				agreed = !m || m[1].toLowerCase() === "root";
 				if (!agreed) return { record: rec("orchestrate", "light", m?.[1], { light: light.slice(0, 300) }), text: `orchestrate (classifier: ${m?.[1]}); ${summary}` };
@@ -590,7 +628,7 @@ export class Runtime {
 		while (this.snapshot!.tasks[`S${k}`]) k++;
 		const id = `S${k}`;
 		const criteria = o.check ? [{ id: "check", text: `\`${o.check}\` passes`, check: o.check }] : ["the assignment is done as described"];
-		const planned = await this.plan({ tasks: [{ id, goal: o.task, write: o.write, criteria, role, requiredTools: o.requiredTools, risk: o.risk, size: o.size }] }, { strategy: "single" });
+		await this.plan({ tasks: [{ id, goal: o.task, write: o.write, criteria, role, requiredTools: o.requiredTools, risk: o.risk, size: o.size }] }, { strategy: "single" });
 		const from = this.cursor;
 		const focus = this.auto && !this.focus ? undefined : [...(this.focus ?? []), id];
 		await this.execute({ tasks: focus });
@@ -604,8 +642,8 @@ export class Runtime {
 			if (r === "aborted" || (r === "done" && !settled())) break;
 		}
 		const d = this.snapshot!;
-		const evs = this.eventsSince(from).filter((e) => e.task === id && (e.attention || /SUCCEEDED|FAILED|DONE|BLOCKED|rework|submitted/.test(e.text)));
-		return [planned.split("\n").find((l) => l.startsWith("route:")) ?? "", ...evs.map((e) => `${e.attention ? "! " : "  "}${e.text}`), formatTask(d, d.tasks[id])].filter(Boolean).join("\n");
+		const holds = this.eventsSince(from).filter((e) => !e.task && e.attention);
+		return [taskReport(d, d.tasks[id]), ...holds.map((e) => "! " + e.text)].join("\n");
 	}
 
 	/** Start automatic execution (optionally only for some tasks). */
@@ -674,7 +712,7 @@ export class Runtime {
 		const problem = (role: Role): string | undefined => {
 			const model = this.modelOf(role);
 			if (!modelAllowed(model, this.config.models)) return `model ${model} is not permitted (config models)`;
-			const missing = required.filter((tool) => !role.tools.includes(tool));
+			const missing = required.filter((tool) => (!implement && isSol(model)) || !role.tools.includes(tool));
 			if (missing.length) return `missing required tools: ${missing.join(", ")}`;
 			if (implement && role.readOnly) return "read-only; cannot implement";
 		};
@@ -790,7 +828,12 @@ export class Runtime {
 			const role = this.roles.get(a.role);
 			// Role definitions and model permissions can change while waiting for a slot.
 			const requiredTools = a.purpose === "implement" && a.task ? d.tasks[a.task].requiredTools : a.requiredTools;
-			const error = this.dispatchError(a.role, requiredTools, a.purpose === "implement");
+			const resolved = role && this.modelOf(role);
+			const changedModel = a.model && a.model !== resolved && (a.sessionMode === "resumed" || a.purpose === "consult");
+			const missingPacket = a.purpose === "consult" && isSol(resolved ?? "") !== !!a.packet;
+			const error = this.dispatchError(a.role, requiredTools, a.purpose === "implement") ??
+				(changedModel ? "Worker model changed. Retry with a fresh session." :
+					missingPacket ? "Consultation requires a matching Sol packet." : undefined);
 			if (!role || error) {
 				const event = await this.mutate((L) => ops.cancelAttempt(L, a.id, error ?? `unknown role ${a.role}`));
 				if (a.task && a.purpose === "implement") this.unenqueueable.add(a.task);
@@ -956,56 +999,49 @@ export class Runtime {
 		}
 	}
 
-	private implementBrief(d: LedgerData, t: Task, rework?: string, listing = "", worker?: string): string {
-		const n = t.attempts.filter((x) => d.attempts[x]?.purpose === "implement").length + 1;
-		// A worker continuing its own session already holds the full assignment: send only what changed.
-		const full = worker
-			? t.attempts
-					.map((x) => d.attempts[x])
-					.filter((a) => a?.purpose === "implement" && a.worker === worker && a.brief.includes("\nGoal: "))
-					.at(-1)
-			: undefined;
-		const resumed =
-			!!full && full.specVersion === t.specVersion &&
-			full.brief.includes(`\nGoal: ${t.goal}\n`) &&
-			(!t.brief || full.brief.includes(`\nDetails: ${t.brief}\n`)) &&
-			t.criteria.every((c) => full.brief.includes(`- ${c.id}: ${c.text}`));
-		if (resumed) {
-			const lines = [`[${t.id}] implement (attempt ${n}, ${t.risk}): continue in this session; goal, details and acceptance criteria are unchanged since your last attempt.`];
-			lines.push(`Write scope: ${t.write.length ? t.write.map((w) => w || "<workspace>").join(", ") : "<workspace> (undeclared)"}; change nothing outside it.`);
-			if (t.guidance) lines.push(`Root guidance: ${t.guidance}`);
-			if (rework) {
-				lines.push(`Previous attempt did not pass:\n${rework}`);
-				lines.push("Fix every listed defect in this attempt, including others with the same root cause, and add a regression test for each counterexample.");
-			}
-			if (t.criteria.some((c) => c.check)) lines.push("Run the listed check commands yourself before finishing.");
-			return lines.join("\n");
-		}
-		const lines = [`[${t.id}] implement (attempt ${n}, ${t.risk})`, `Goal: ${t.goal}`];
-		if (t.brief) lines.push(`Details: ${t.brief}`);
+	private assignment(d: LedgerData, t: Task): NonNullable<Attempt["assignment"]> {
+		return {
+			goal: digest(t.goal), details: digest(t.brief ?? ""), guidance: digest(t.guidance ?? ""),
+			criteria: Object.fromEntries(t.criteria.map((c) => [c.id, digest(JSON.stringify(c))])),
+			inputs: digest(JSON.stringify([t.read, ...[t.hard, t.soft, after(t)].map((deps) => deps.map((h) => [h, depRevision(d, h)]))])),
+		};
+	}
+
+	private implementBrief(d: LedgerData, t: Task, rework: string | undefined, listing: string,
+		prev?: Attempt["assignment"], next = this.assignment(d, t), n = t.attempts.filter((x) => d.attempts[x]?.purpose === "implement").length + 1): string {
+		const changed = t.criteria.filter((c) => prev?.criteria[c.id] !== next.criteria[c.id]);
+		const removed = Object.keys(prev?.criteria ?? {}).filter((id) => !Object.hasOwn(next.criteria, id));
+		const same = prev && prev.goal === next.goal && prev.details === next.details && !changed.length && !removed.length;
+		const continuation = same ? "goal, details and acceptance criteria are unchanged since your last attempt." : "apply the following changes.";
+		const lines = [`[${t.id}] implement (attempt ${n}, ${t.risk})` + (prev ? `: continue in this session; ${continuation}` : "")];
+		if (prev?.goal !== next.goal) lines.push(`Goal: ${t.goal}`);
+		if (prev?.details !== next.details && (t.brief || prev)) lines.push(`Details: ${t.brief || "(removed)"}`);
 		lines.push(`Write scope: ${t.write.length ? t.write.map((w) => w || "<workspace>").join(", ") : "<workspace> (undeclared)"}; change nothing outside it.`);
-		if (t.read.length) lines.push(`Read: ${t.read.join(", ")}`);
-		if (listing) lines.push(listing);
-		const deps = [...t.hard, ...t.soft, ...after(t)];
-		for (const h of deps) {
-			const p = d.tasks[depTask(h)];
-			const rev = p?.accepted?.revision ?? p?.candidate;
-			const r = rev ? d.revisions[rev] : undefined;
-			const note = t.soft.includes(h)
-				? " (soft: may be unfinished; code to its contract)"
-				: after(t).includes(h) && p?.phase !== "done"
-					? " (staged: may be unfinished; build to its specified interface; your checks run once it is accepted)"
-					: "";
-			lines.push(`Input ${h}: ${p ? taskState(d, p) : "?"}${r ? ` ${r.id} changed ${r.changed.slice(0, 8).join(",")}` : ""}${note}`);
+		if (!prev && listing) lines.push(listing);
+		if (prev?.inputs !== next.inputs) {
+			if (prev) lines.push("Inputs changed. Recheck these inputs before reusing earlier observations.");
+			if (t.read.length || prev) lines.push("Read: " + (t.read.join(", ") || "(none)"));
+			for (const h of [...t.hard, ...t.soft, ...after(t)]) {
+				const p = d.tasks[depTask(h)];
+				const rev = p?.accepted?.revision ?? p?.candidate;
+				const r = rev ? d.revisions[rev] : undefined;
+				const note = t.soft.includes(h)
+					? " (soft: may be unfinished; code to its contract)"
+					: after(t).includes(h) && p?.phase !== "done"
+						? " (staged: may be unfinished; build to its specified interface; your checks run once it is accepted)"
+						: "";
+				lines.push(`Input ${h}: ${p ? taskState(d, p) : "?"}${r ? ` ${r.id} changed ${r.changed.slice(0, 8).join(",")}` : ""}${note}`);
+			}
 		}
-		lines.push("Acceptance criteria:");
-		for (const c of t.criteria) lines.push(`- ${c.id}: ${c.text}${c.check ? ` (runtime will run: \`${c.check}\`)` : ""}`);
+		if (removed.length) lines.push("Removed criteria: " + removed.join(", "));
+		if (changed.length) lines.push(prev ? "New or changed acceptance criteria:" : "Acceptance criteria:");
+		for (const c of changed) lines.push(`- ${c.id}: ${c.text}${c.check ? ` (runtime will run: \`${c.check}\`)` : ""}`);
 		const assess = t.criteria.filter((c) => !c.check).map((c) => c.id);
-		if (assess.length) lines.push(`Report COMPLETION.criteria for ${assess.join(",")} after checking them yourself.`);
+		if (assess.length) lines.push("Report COMPLETION.criteria for " + assess.join(",") + " after checking them yourself.");
 		if (t.criteria.some((c) => c.check)) lines.push("Run the listed check commands yourself before finishing.");
-		if (t.guidance) lines.push(`Root guidance: ${t.guidance}`);
+		if (prev?.guidance !== next.guidance && (t.guidance || prev)) lines.push("Root guidance: " + (t.guidance || "(removed)"));
 		if (rework) {
-			lines.push(`Previous attempt did not pass:\n${rework}`);
+			lines.push("Previous attempt did not pass:\n" + rework);
 			lines.push("Fix every listed defect in this attempt, including others with the same root cause, and add a regression test for each counterexample.");
 		}
 		return lines.join("\n");
@@ -1085,7 +1121,7 @@ export class Runtime {
 		const keep: typeof list = [];
 		for (const p of list.slice(0, 8)) {
 			const x = await this.exec(p.command, rev.cwd || this.cwd, `${id}-cx`, id);
-			if (x.exitCode !== 0 && !x.timedOut) keep.push({ ...p, decides: false });
+			if (x.exitCode !== 0 && !x.timedOut && !missingCommand(x)) keep.push({ ...p, decides: false });
 		}
 		const cur = await capture(this.root, t.write.length ? t.write : undefined, { git: this.isGit }).catch(() => undefined);
 		if (!cur || cur.digest !== rev.outputs || !keep.length) {
@@ -1121,7 +1157,7 @@ export class Runtime {
 		const repeat = t.criteria.filter((c) => streak(c.id) >= n && !this.advised.has(`${id}:${c.id}:${c.version}`));
 		if (!repeat.length) return;
 		const role = this.roles.get(this.config.advisor);
-		if (!role || !modelAllowed(this.modelOf(role), this.config.models)) return;
+		if (!role || isSol(this.modelOf(role)) || !modelAllowed(this.modelOf(role), this.config.models)) return;
 		for (const c of repeat) this.advised.add(`${id}:${c.id}:${c.version}`);
 		const ids = repeat.map((c) => c.id).join(",");
 		const last = t.attempts.map((x) => d.attempts[x]).filter((x) => x.purpose === "implement").at(-1);
@@ -1137,14 +1173,14 @@ export class Runtime {
 			`${ids} failed on ${n} consecutive revisions; repeating the same approach is not working.`,
 			history,
 			`Latest failure:\n${reason.slice(0, 3000)}`,
-			last?.ptr ? `Implementer transcript: ${last.ptr}` : "",
+			last ? attemptReport(last) : "",
 			"Diagnose the root cause and give the implementer a precise, different approach. Say so if a criterion or probe itself looks wrong.",
 		]
 			.filter(Boolean)
 			.join("\n");
 		this.emit(`${id}: ${ids} failed on ${n} consecutive revisions; consulting ${this.config.advisor}`, { task: id });
 		const ans = await this.consult({ role: this.config.advisor, task: q });
-		const advice = ans.split("\n").slice(1).filter((l) => !/^log: /.test(l)).join("\n").trim().slice(0, 2000);
+		const advice = ans.split("\n").slice(1).join("\n").trim().slice(0, 2000);
 		if (!advice) return;
 		await this.mutate((L) => {
 			const tt = L.tasks[id];
@@ -1185,6 +1221,9 @@ export class Runtime {
 		const prior = base?.specVersion === t.specVersion && base.inputs === r.inputs ? previous : undefined;
 		const resumed = !!prior && prior.worker === worker && d.revisions[prior.revision!]?.specVersion === t.specVersion;
 		const lines = [`[${t.id}] verify ${revId} independently (${t.risk} risk). Do not edit project files; scratch output outside the project.`];
+		const failed = t.attempts.map((id) => d.attempts[id]).filter((a) =>
+			a.purpose === "verify" && a.revision === revId && a.status === "FAILED").at(-1);
+		if (failed) lines.push(`Previous report ${failed.id} unusable (${failed.error?.slice(0, 200)}). Reuse observations on this revision, resolve inconsistencies and return one verdict per requested id.`);
 		// A resumed session already holds the goal and details.
 		if (!resumed) {
 			lines.push(`Goal under test: ${t.goal}`);
@@ -1199,11 +1238,12 @@ export class Runtime {
 				...(prior.completion!.unresolved ?? []).map((u) => u.slice(0, 300)),
 			];
 			if (found.length) lines.push(`Previously reported (confirm each is fixed):\n${found.slice(0, 20).map((f) => `- ${f}`).join("\n")}`);
-			const passed = (prior.completion!.criteria ?? []).filter((c) => c.result === "PASS").map((c) => c.id);
+			const passed = (prior.completion!.criteria ?? []).filter((c) => prior.completion!.status === "success" && c.result === "PASS").map((c) => c.id);
 			if (passed.length) lines.push(`Previously PASS: ${passed.join(",")}. Re-test those only where the change could affect them, plus your earlier failing probes.`);
 		} else lines.push(`Changed: ${r.changed.slice(0, 30).join(", ") || "(none recorded)"}`);
 		lines.push(
 			"Do one complete review before returning: evaluate every criterion below with real checks (run code/tests, try edge and adversarial inputs the spec implies). Do not stop at the first defect.",
+			"COMPLETION.status describes execution: success for a completed review even when criteria FAIL. For each FAIL include location (file:line or symbol) and note (input, expected vs actual). Use failed only if you could not complete the review.",
 			"Judge behavior criteria by demonstrated behavior: a missing or weak test is not a FAIL of a behavior criterion.",
 			'In COMPLETION.unresolved list every defect as "defect: <root cause>: <counterexample>" (one entry per root cause, all its symptoms in it), and every missing regression test as "coverage: <what is untested>".',
 		);
@@ -1243,7 +1283,7 @@ export class Runtime {
 		return { key: `${r ? this.modelOf(r) : "default"}|${thinking ?? "-"}`, thinking };
 	}
 
-	private async enqueueImplement(id: string, o: { rework?: string; worker?: string; role?: string; thinking?: string } = {}): Promise<Attempt> {
+	private async enqueueImplement(id: string, o: { fresh?: boolean; rework?: string; worker?: string; role?: string; thinking?: string } = {}): Promise<Attempt> {
 		const t0 = this.snapshot?.tasks[id];
 		const listing = t0 ? await this.scopeListing(t0) : "";
 		const pick = t0 ? this.pickWorker(t0, o) : undefined;
@@ -1256,17 +1296,25 @@ export class Runtime {
 			if (error) throw new LedgerError(error, "permission");
 			if (this.queueFull(d, t)) throw new LedgerError("queue full; backpressure", "busy");
 			if (o.rework !== undefined && t.pendingRework?.rework !== o.rework) throw new LedgerError("stale rework", "busy");
-			const worker = o.worker && d.workers[o.worker] && !d.workers[o.worker].busy && d.workers[o.worker].role === roleName ? o.worker : undefined;
+			const prior = o.worker ? t.attempts.map((x) => d.attempts[x]).filter((a) => a.worker === o.worker && a.purpose === "implement").at(-1) : undefined;
+			const worker = prior && prior.role === roleName && prior.model === this.modelOf(role) &&
+				d.workers[prior.worker] && !d.workers[prior.worker].busy ? prior.worker : undefined;
+			const assignment = this.assignment(d, t);
+			const prev = worker && prior?.status === "SUCCEEDED" ? prior.assignment : undefined;
 			const att = ops.enqueue(d, {
 				task: id,
 				purpose: "implement",
 				role: roleName,
 				worker,
-				brief: this.implementBrief(d, t, o.rework, listing, worker),
+				brief: this.implementBrief(d, t, o.rework, listing, prev, assignment),
 				cwd: this.cwd,
 				runtime: this.ledger.runtime,
 				readOnly: role.readOnly,
 			});
+			att.sessionMode = worker ? "resumed" : o.worker ? "incompatible" : o.fresh ? "reset" : "fresh";
+			att.assignment = assignment;
+			att.model = this.modelOf(role);
+			if (worker) att.repair = o.rework;
 			if (o.rework !== undefined) t.retries++;
 			t.pendingRework = undefined;
 			const thinking = o.thinking ?? pick?.w.thinking;
@@ -1289,11 +1337,11 @@ export class Runtime {
 			const rev = d.revisions[t.candidate];
 			const prev = t.attempts
 				.map((x) => d.attempts[x])
-				.filter((a) => (a?.purpose === "verify" || a?.purpose === "design") && a.role === roleName)
+				.filter((a) => (a?.purpose === "verify" || a?.purpose === "design") && a.role === roleName && a.model === this.modelOf(vr))
 				.map((a) => a.worker)
 				.reverse()
 				.find((w) => d.workers[w] && !d.workers[w].busy && !t.implementors.includes(w) && !rev.authors.includes(w));
-			return ops.enqueue(d, {
+			const att = ops.enqueue(d, {
 				task: id,
 				purpose: "verify",
 				role: roleName,
@@ -1303,6 +1351,9 @@ export class Runtime {
 				runtime: this.ledger.runtime,
 				revision: t.candidate,
 			});
+			att.sessionMode = prev ? "resumed" : "fresh";
+			att.model = this.modelOf(vr);
+			return att;
 		}, "enqueue");
 	}
 
@@ -1311,25 +1362,62 @@ export class Runtime {
 	private consultEffort(o: ConsultRequest): Thinking | undefined {
 		const role = this.roles.get(o.role);
 		return role && o.candidateCheck && this.config.solEffort === "medium-first" &&
-			this.modelOf(role).split("/").at(-1) === "gpt-6.2-sol" && role.thinking === "high" ? "medium" : role?.thinking;
+			isSol(this.modelOf(role)) && role.thinking === "high" ? "medium" : role?.thinking;
 	}
 
-	private async enqueueConsult(o: ConsultRequest, thinking = this.consultEffort(o)): Promise<Attempt> {
-		const error = this.dispatchError(o.role, o.requiredTools);
-		if (error) throw new LedgerError(error, "permission");
+	private consultError(o: ConsultRequest): string | undefined {
+		const error = this.dispatchError(o.role);
+		if (error) return error;
+		if (isSol(this.modelOf(this.roles.get(o.role)!))) {
+			if (!o.consultation || o.task !== undefined || o.prepareEvidence || o.requiredTools?.length)
+				return "Sol requires a consultation packet instead of a task or tools. Use small-scout to prepare evidence.";
+			try { validatePacket(o.consultation); } catch (err) { return (err as Error).message; }
+		} else {
+			if (o.consultation) return "A consultation packet requires a role resolving to Sol.";
+			const missing = this.dispatchError(o.role, o.requiredTools);
+			if (missing) return missing;
+			if (!o.task?.trim()) return "A nonempty task is required.";
+			if (o.prepareEvidence && (o.role !== "small-scout" || o.candidateCheck))
+				return "Use small-scout without a candidate check to prepare evidence.";
+		}
+	}
+
+	private async enqueueConsult(o: ConsultRequest, origin: Attempt["origin"] = "delegate") {
 		return this.mutate((d) => {
+			const error = this.consultError(o);
+			if (error) throw new LedgerError(error, "permission");
+			const cwd = o.cwd ?? this.cwd;
+			const model = this.modelOf(this.roles.get(o.role)!);
+			const prior = o.worker ? Object.values(d.attempts).filter((a) => a.worker === o.worker).at(-1) : undefined;
+			if (o.worker && (!prior || prior.purpose !== "consult" || prior.model !== model || prior.cwd !== cwd ||
+				!!o.consultation !== !!prior.packet || !!o.prepareEvidence !== (prior.origin === "evidence")))
+				throw new LedgerError("Incompatible worker context. Omit worker to start a new consultation.");
+			let brief = o.task!;
+			let packet: Attempt["packet"];
+			if (o.consultation) {
+				const key = questionKey(o.consultation);
+				if (prior && (prior.packet?.key !== key || prior.status !== "SUCCEEDED"))
+					throw new LedgerError("Sol follow-ups require the same question and deliverables. Omit worker for a new question.");
+				const { items, pins } = extractEvidence(o.consultation.evidence, this.root, cwd, d, prior?.packet?.pins);
+				brief = JSON.stringify({ ...o.consultation, evidence: items });
+				packet = { key, pins, evidenceCount: items.length, bytes: Buffer.byteLength(brief) };
+			}
 			const a = ops.enqueue(d, { purpose: "consult", role: o.role, requiredTools: o.requiredTools, worker: o.worker,
-				brief: o.task, cwd: o.cwd ?? this.cwd, runtime: this.ledger.runtime });
-			a.thinking = thinking;
+				brief, cwd, runtime: this.ledger.runtime });
+			a.thinking = this.consultEffort(o);
+			a.model = model;
+			a.origin = packet ? (prior ? "followup" : "packet") : o.prepareEvidence ? "evidence" : origin;
+			a.packet = packet;
+			a.sessionMode = prior ? "resumed" : "fresh";
 			return a;
 		}, "enqueue");
 	}
 
 	/** Standalone consultations used by the advisor and classifier are never cancellable via delegate IDs. */
-	async consult(o: ConsultRequest, signal?: AbortSignal): Promise<string> {
+	async consult(o: ConsultRequest, signal?: AbortSignal, origin?: "classifier" | "advisor" | "retry"): Promise<string> {
 		await this.init();
 		try {
-			return await this.runConsult(o, await this.enqueueConsult(o), signal);
+			return await this.runConsult(o, await this.enqueueConsult(o, origin), signal);
 		} catch (err) {
 			return (err as Error).message;
 		}
@@ -1339,7 +1427,7 @@ export class Runtime {
 		await this.init();
 		const lines: string[] = [];
 		const valid = requests.filter((o) => {
-			const error = this.dispatchError(o.role, o.requiredTools);
+			const error = this.consultError(o);
 			if (error) lines.push(error);
 			return !error;
 		});
@@ -1348,7 +1436,7 @@ export class Runtime {
 		const decision = consultationRoute(this.econ, valid.map((o) => {
 			const effort = this.consultEffort(o);
 			const model = this.modelOf(this.roles.get(o.role)!);
-			return { ...o, profile: this.profiles.worker(`${model}|${effort ?? "-"}`, effort) };
+			return { ...o, task: o.consultation?.question ?? o.task!, profile: this.profiles.worker(`${model}|${effort ?? "-"}`, effort) };
 		}), this.profiles.root(this.rootModel), options, forced === "auto" ? undefined : forced);
 		this.trial.routes.push(decision);
 		this.trial.save(this.snapshot!);
@@ -1401,35 +1489,23 @@ export class Runtime {
 	}
 
 	private async runConsult(o: ConsultRequest, first: Attempt, signal?: AbortSignal): Promise<string> {
-		let a = first;
 		const start = Date.now();
-		const model = this.modelOf(this.roles.get(o.role)!);
-		const estimates = model.endsWith("/gpt-6.2-sol") && o.candidateCheck ? solEstimates(this.profiles, model) : undefined;
-		const attempts: string[] = [];
-		let total = 0, incomplete = false;
+		const { done, out, text } = await this.awaitConsult(first, signal);
+		if (!o.candidateCheck || done.packet?.result === "needs_evidence") return text;
+		const model = first.model!;
+		const estimates = isSol(model) ? solEstimates(this.profiles, model) : undefined;
+		const incomplete = !!done.startedAt && (!done.usage?.turns || !!done.usage.unpriced || !!done.usage.missingUsage);
+		const total = done.usage ? equivalent(done.usage) : 0;
 		const combined = (result: "pass" | "fail" | "interrupted") => {
 			const elapsedMs = Date.now() - start;
-			this.trial.checkedConsults.push({ attempts, elapsedMs, apiEquivalent: total, incomplete, result, estimates });
+			this.trial.checkedConsults.push({ attempts: [done.id], elapsedMs, apiEquivalent: total, incomplete, result, estimates });
 			this.trial.save(this.snapshot!);
-			return `\nConsultation total: ${attempts.length} attempt(s), $${total.toFixed(6)} API-equivalent${incomplete ? " (incomplete)" : ""}, ${elapsedMs}ms elapsed`;
+			return `\nConsultation total: 1 attempt, $${total.toFixed(6)} API-equivalent${incomplete ? " (incomplete)" : ""}, ${elapsedMs}ms elapsed`;
 		};
-		for (let round = 0; ; round++) {
-			const { done, out, text } = await this.awaitConsult(a, signal);
-			if (!o.candidateCheck) return text;
-			attempts.push(done.id);
-			incomplete ||= !!done.startedAt && (!done.usage?.turns || !!done.usage.unpriced || !!done.usage.missingUsage);
-			total += done.usage ? equivalent(done.usage) : 0;
-			if (done.status !== "SUCCEEDED" || signal?.aborted || this.stopping) return text + combined("interrupted");
-			const check = await this.exec(o.candidateCheck, a.cwd, a.id + "-candidate", undefined, out ?? "", signal);
-			if (!check.timedOut && check.exitCode === 0) return text + "\nCandidate check PASS" + combined("pass");
-			const failure = `Candidate check FAIL (exit ${check.exitCode}${check.timedOut ? ", timeout" : ""}): ${check.tail}`;
-			if (round || first.thinking !== "medium" || this.config.solEffort !== "medium-first" ||
-				done.model?.split("/").at(-1) !== "gpt-6.2-sol" || this.roles.get(o.role)?.thinking !== "high" || signal?.aborted || this.stopping)
-				return text + "\n" + failure + combined("fail");
-			const task = [o.task, "Correct only the observed failures. Preserve working parts and return the revised candidate.",
-				"Previous candidate:", out, "Check:", o.candidateCheck, failure].join("\n");
-			a = await this.enqueueConsult({ ...o, task, worker: first.worker }, "high");
-		}
+		if (done.status !== "SUCCEEDED" || signal?.aborted || this.stopping) return text + combined("interrupted");
+		const check = await this.exec(o.candidateCheck, first.cwd, first.id + "-candidate", undefined, out ?? "", signal);
+		if (!check.timedOut && check.exitCode === 0) return text + "\nCandidate check PASS" + combined("pass");
+		return text + "\nCandidate check FAIL (exit " + check.exitCode + (check.timedOut ? ", timeout" : "") + "): " + check.tail + combined("fail");
 	}
 
 	private async awaitConsult(a: Attempt, signal?: AbortSignal) {
@@ -1457,7 +1533,7 @@ export class Runtime {
 		const done = this.snapshot!.attempts[a.id];
 		const out = this.outputs.get(a.id);
 		this.outputs.delete(a.id);
-		const text = `[${done.worker} ${done.status === "SUCCEEDED" ? "ok" : `${done.status}: ${done.error ?? ""}`} ${done.usage ? formatUsage(done.usage) : ""}${done.model ? ` ${done.model}` : ""}]\n${out ?? "(no answer)"}${done.completion?.escalation ? `\nescalation: ${done.completion.escalation.question}` : ""}\nlog: ${done.ptr ?? "-"}`;
+		const text = `[${done.worker} ${done.status === "SUCCEEDED" ? "ok" : `${done.status}: ${done.error ?? ""}`} ${done.id}]\n${out ?? "(no answer)"}${done.completion?.escalation ? `\nescalation: ${done.completion.escalation.question}` : ""}`;
 		return { done, out, text };
 	}
 
@@ -1510,8 +1586,50 @@ export class Runtime {
 		return m.digest === rev.outputs && await this.inputDigest(t) === rev.inputs;
 	}
 
+	/** Pi keys a persisted session by both worker id and cwd. Rebuild any delta
+	 * if the old session has disappeared, including after process recovery. */
+	private async dispatchBrief(a: Attempt, cwd: string, task?: Task): Promise<string> {
+		const d = this.snapshot!;
+		if (a.packet) {
+			const packet: ConsultationPacket = JSON.parse(a.brief);
+			extractEvidence(packet.evidence, this.root, cwd, d, a.packet.pins);
+		}
+		if (a.sessionMode !== "resumed") return a.brief;
+		const session = d.workers[a.worker]?.session;
+		if (session && (this.run !== runWorker ||
+			(await import("@earendil-works/pi-coding-agent")).SessionManager.findById(cwd, session, join(this.stateDir, "sessions"))))
+			return a.brief;
+
+		let brief = a.brief;
+		if (a.purpose === "implement" && task) {
+			brief = this.implementBrief(d, task, a.repair, await this.scopeListing(task), undefined, a.assignment, a.n);
+		} else if (a.purpose === "verify" && task) {
+			brief = this.verifyBrief(d, task, a.revision!);
+		} else if (a.packet) {
+			const history = Object.values(d.attempts).filter((p) => p.worker === a.worker && p.status === "SUCCEEDED");
+			// A prior restore already includes all older evidence.
+			const prior = history.slice(Math.max(0, history.map((p) => p.sessionMode).lastIndexOf("missing")));
+			const packet: ConsultationPacket = JSON.parse(brief);
+			const earlier = prior.map((p) => JSON.parse(p.brief) as ConsultationPacket);
+			packet.evidence = [...earlier.flatMap((p) => p.evidence), ...packet.evidence];
+			brief = JSON.stringify(Object.assign({}, ...earlier, packet));
+		}
+		await this.mutate((ledger) => {
+			const attempt = ledger.attempts[a.id];
+			attempt.sessionMode = "missing";
+			attempt.brief = brief;
+			if (attempt.packet) {
+				attempt.packet.bytes = Buffer.byteLength(brief);
+				attempt.packet.evidenceCount = JSON.parse(brief).evidence.length;
+			}
+		}, "session restore");
+		return brief;
+	}
+
 	private launch(a: Attempt, base: Role): void {
-		const role: Role = a.thinking ? { ...base, thinking: a.thinking as Thinking } : base;
+		const role: Role = { ...base, thinking: (a.thinking as Thinking) ?? base.thinking };
+		if (a.packet) Object.assign(role, { tools: [], context: false, prompt: solPrompt });
+		if (a.origin === "evidence") role.prompt += "\n" + evidencePrompt;
 		const ctl = new AbortController();
 		this.controllers.set(a.id, ctl);
 		const p = (async () => {
@@ -1523,7 +1641,7 @@ export class Runtime {
 				// Isolated tasks hold no write locks, so they must never run in place.
 				if (!this.isGit) wtError = "isolate requires a git repository";
 				else try {
-					const wt = await createWorktree(this.root, join(this.stateDir, "wt", a.id), [...task.write, ...task.read, ...artifactPaths(task.hard)]);
+					const wt = await createWorktree(this.root, join(this.stateDir, "wt", digest(a.worker)), [...task.write, ...task.read, ...artifactPaths(task.hard)]);
 					this.worktrees.set(a.id, wt);
 					cwd = join(wt.dir, relative(realpathSync(this.root), realpathSync(a.cwd)));
 				} catch (err) {
@@ -1549,12 +1667,14 @@ export class Runtime {
 					// No model work or evidence against a revision that already moved.
 					return await this.discardStaleReview(a);
 				}
+				const brief = await this.dispatchBrief(a, cwd, task);
 				if (ctl.signal.aborted || this.stopping) throw new Error("aborted");
 				this.ledger.assertOwner();
 				r = await this.run({
 					worker: a.worker,
 					role,
-					task: a.brief,
+					task: brief,
+					...(a.packet || a.origin === "evidence" ? { structured: false, packetJson: true, noTools: !!a.packet } : {}),
 					cwd,
 					stateDir: this.stateDir,
 					defaultModel: this.defaultModel,
@@ -1633,6 +1753,22 @@ export class Runtime {
 			this.emit(`${a.id} finished after ${cur.status}; result discarded`, { task: a.task });
 			return;
 		}
+		let outcome: "decision" | "needs_evidence" | undefined;
+		if (r.ok && (a.packet || a.origin === "evidence")) {
+			try {
+				if (a.packet) {
+					const result = parseConsultationResult(r.output);
+					outcome = result.status;
+					r.output = JSON.stringify(result);
+				} else {
+					const { evidence, observed } = JSON.parse(r.output);
+					const { items } = extractEvidence(evidence, this.root, a.cwd, this.snapshot!);
+					r.output = JSON.stringify({ evidence: items, observed });
+				}
+			} catch (err) {
+				r = { ...r, ok: false, failure: "malformed", output: "", error: "Invalid consultation response: " + (err as Error).message };
+			}
+		}
 		if (a.purpose === "consult") this.outputs.set(a.id, r.output);
 		// Infra failures: retry without consuming the task's rework budget.
 		if (!r.ok && r.failure === "infra" && r.error !== "aborted") {
@@ -1666,7 +1802,11 @@ export class Runtime {
 			this.profiles.observeAttempt(k.key, k.thinking, this.resultFields(r).usage, r.ms, a.est);
 		}
 		if (a.purpose === "consult" || !a.task) {
-			await this.mutate((d) => ops.complete(d, a.id, this.ledger.runtime, this.resultFields(r)).event, "complete");
+			await this.mutate((d) => {
+				const packet = d.attempts[a.id].packet;
+				if (packet) packet.result = outcome;
+				return ops.complete(d, a.id, this.ledger.runtime, this.resultFields(r)).event;
+			}, "complete");
 			this.emit(`${a.id} ${a.worker} ${r.ok ? "SUCCEEDED" : "FAILED"}`);
 			return;
 		}
@@ -1846,23 +1986,35 @@ export class Runtime {
 		const task = this.snapshot!.tasks[id];
 		if (!await this.matchesRevision(task, a.revision!)) return this.discardStaleReview(a, r);
 		const duplicate = new Set(crit.map((x) => x.id)).size !== crit.length;
+		const unknownFailure = crit.some((x) => x.result === "FAIL" && !task.criteria.some((c) => c.id === x.id));
 		const defect = report?.unresolved?.find((s) => /^\s*defect\s*:/i.test(s));
 		const contradiction = defect && !crit.some((x) => x.result === "FAIL" && task.criteria.some((c) => c.id === x.id));
-		const complete = task.risk !== "high" || task.criteria.every((c) => crit.some((x) =>
-			x.id === c.id && (x.result === "PASS" || x.result === "FAIL")));
-		const usable = r.ok && report?.status === "success" && complete && !duplicate && !contradiction;
+		// A runtime check can already decide a criterion below high risk.
+		// High risk always requires the complete independent review.
+		const snapshot = this.snapshot!;
+		const complete = this.verifierCriteria(snapshot, task, a.revision!).every((c) =>
+			(task.risk !== "high" && c.check && criterionStatus(snapshot, task, snapshot.revisions[a.revision!], c).pass) ||
+			crit.some((x) => x.id === c.id && (x.result === "PASS" || x.result === "FAIL")));
+		// Older reviewers used failed for the artifact verdict. Salvage only
+		// explicit negative evidence. Never promote a PASS from such a report.
+		const failures = crit.filter((c) => c.result === "FAIL" && task.criteria.some((t) => t.id === c.id));
+		const negative = report?.status === "failed" && failures.length > 0 && !report.escalation;
+		const verdicts = negative || !complete ? failures : crit;
+		const usable = r.ok && !r.malformed && (report?.status === "success" || negative) &&
+			(complete || (task.risk !== "high" && failures.length > 0)) && !duplicate && !contradiction && !unknownFailure;
 		const problem = r.error ?? r.malformed ?? (duplicate ? "duplicate criterion verdict"
+			: unknownFailure ? "FAIL for unknown criterion"
 			: contradiction ? "unresolved defect without a failing verdict: " + defect
-			: !complete ? "incomplete high-risk verdict" : report?.status ?? "no completion");
+			: !complete ? (task.risk === "high" ? "incomplete high-risk verdict" : "incomplete verdict") : report?.status ?? "no completion");
 		const fields = this.resultFields(r);
 		// Release the guard and attach all verdicts in the same ledger transaction.
 		const done = await this.mutate((d) => {
 			const result = ops.complete(d, a.id, this.ledger.runtime, usable ? fields : { ...fields, ok: false, error: problem });
 			if (result.accepted && usable && d.tasks[id].candidate === a.revision) {
-				const reported = new Set(crit.map((c) => c.id));
+				const reported = new Set(verdicts.map((c) => c.id));
 				const missing = this.verifierCriteria(d, d.tasks[id], a.revision!).filter((c) => !reported.has(c.id))
 					.map((c) => ({ id: c.id, result: "NOT_RUN" as const, note: "not reported by verifier" }));
-				this.recordCriteria(d, id, a.id, [...crit, ...missing]);
+				this.recordCriteria(d, id, a.id, [...verdicts, ...missing]);
 			}
 			return result;
 		}, "complete");
@@ -1873,14 +2025,19 @@ export class Runtime {
 			const d = this.snapshot!;
 			const tries = d.tasks[id].attempts.filter((x) => d.attempts[x].purpose === "verify" && d.attempts[x].revision === a.revision).length;
 			if (tries < 2 && d.tasks[id].candidate === a.revision) {
-				await this.enqueueVerify(id).catch(() => undefined);
-				return;
+				try {
+					if (await this.enqueueVerify(id)) return;
+				} catch (err) {
+					if (this.snapshot!.tasks[id].candidate === a.revision && this.snapshot!.tasks[id].phase === "open")
+						return this.escalate(id, `${a.id} verification retry unavailable: ${(err as Error).message}`);
+					return;
+				}
 			}
 			return this.escalate(id, `verification produced no usable result (${problem})`);
 		}
-		const cx = (report.probes ?? []).filter((p) => crit.some((c) => c.id === p.criterion && c.result === "FAIL"));
+		const cx = (report.probes ?? []).filter((p) => failures.some((c) => c.id === p.criterion));
 		if (cx.length && !this.probesOff) await this.adoptCounterexamples(a, cx);
-		this.emit(`${a.id} verified ${a.revision}: ${crit.map((c) => `${c.id}=${c.result}`).join(" ") || "no criteria"}`, { task: id });
+		this.emit(`${a.id} verified ${a.revision}: ${verdicts.map((c) => `${c.id}=${c.result}`).join(" ") || "no criteria"}`, { task: id });
 		if (this.snapshot!.tasks[id].candidate === a.revision) await this.evaluate(id);
 	}
 
@@ -1890,7 +2047,7 @@ export class Runtime {
 		for (const c of crit) {
 			// A single report cannot supersede its own failure.
 			if (!ids.has(c.id) || (c.result !== "FAIL" && crit.some((x) => x.id === c.id && x.result === "FAIL"))) continue;
-			const method = a.purpose + " " + a.role + (c.note ? ": " + c.note.slice(0, 200) : "");
+			const method = a.purpose + " " + a.role + (c.location ? " " + c.location : "") + (c.note ? ": " + c.note.slice(0, 200) : "");
 			ops.evidence(d, { task, criterion: c.id, result: c.result, method, by: a.worker, kind: "assessment", source: { attempt } });
 		}
 	}
@@ -1924,7 +2081,7 @@ export class Runtime {
 	private checkRuns = new Map<string, Promise<unknown>>();
 
 	/** Probe design and root rechecks can arrive during the original check suite. */
-	async runChecks(id: string, only?: string[]): Promise<"ok" | "fail" | "drift" | "none"> {
+	async runChecks(id: string, only?: string[]): Promise<"ok" | "fail" | "drift" | "none" | "blocked"> {
 		const rev = this.snapshot!.tasks[id].candidate;
 		const prior = this.checkRuns.get(id) ?? Promise.resolve();
 		const run = prior.catch(() => undefined).then(() =>
@@ -1940,7 +2097,7 @@ export class Runtime {
 		}
 	}
 
-	private async checkCandidate(id: string, only?: string[]): Promise<"ok" | "fail" | "drift" | "none"> {
+	private async checkCandidate(id: string, only?: string[]): Promise<"ok" | "fail" | "drift" | "none" | "blocked"> {
 		const d0 = this.snapshot!;
 		const t0 = d0.tasks[id];
 		const revId = t0.candidate;
@@ -1990,6 +2147,16 @@ export class Runtime {
 			for (const { crit, label, command, probe } of commands) {
 				const x = await this.exec(command, rev0.cwd || this.cwd, id + "-" + label, id);
 				if (!await stable()) return "drift";
+				if (missingCommand(x)) {
+					const reason = await this.mutate((d) => {
+						if (d.tasks[id].candidate !== revId || d.tasks[id].phase !== "open" || d.project.state !== "OPEN") return;
+						const ex = ops.execution(d, { ...x, task: id, revision: revId });
+						return ops.block(d, id, `check environment ${ex.id}: ${x.tail.trim().slice(-240)}. Fix PATH and unblock, or amend the check.`);
+					}, "check environment");
+					if (!reason) return "drift";
+					this.emit(reason, { task: id, attention: true });
+					return "blocked"; // Keep pendingChecks until a real check runs.
+				}
 				const pass = x.exitCode === 0 && !x.timedOut;
 				const report = await this.mutate((d) => {
 					if (d.tasks[id].candidate !== revId || d.tasks[id].phase !== "open" || d.project.state !== "OPEN") throw new LedgerError("candidate changed during checks");
@@ -2037,7 +2204,7 @@ export class Runtime {
 			let tail = "";
 			let timedOut = false;
 			const exitCode = await new Promise<number>((resolve) => {
-				const p = spawn("/bin/sh", ["-c", command], { cwd, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], env: process.env });
+				const p = spawn("/bin/sh", ["-c", command], { cwd, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], env: { PYTHONDONTWRITEBYTECODE: "1", ...process.env } });
 				p.stdin.on("error", () => { /* a command may exit without reading its input */ });
 				p.stdin.end(stdin);
 				const onData = (c: Buffer) => {
@@ -2140,7 +2307,10 @@ export class Runtime {
 		const vs = d.tasks[id].attempts.map((x) => d.attempts[x]).filter((a) => a?.purpose === "verify" && a.revision === revId && a.completion);
 		if (!vs.length) return "";
 		const lines: string[] = [];
-		for (const a of vs) for (const c of a.completion!.criteria ?? []) if (c.result === "FAIL" && c.note) lines.push(`- ${c.id} (${a.worker}): ${c.note.slice(0, 500)}`);
+		for (const a of vs) for (const c of a.completion!.criteria ?? []) if (c.result === "FAIL") {
+			lines.push(`- ${c.id} (${a.worker})${c.location ? " " + c.location : ""}: ${c.note || a.completion!.summary}`);
+			for (const p of a.completion!.probes ?? []) if (p.criterion === c.id) lines.push(`  Repro (${a.id}): ${p.command}`);
+		}
 		const notes = vs.flatMap((a) => a.completion!.unresolved ?? []);
 		const defects = notes.filter((n) => !/^\s*coverage:/i.test(n));
 		const coverage = notes.filter((n) => /^\s*coverage:/i.test(n));
@@ -2239,7 +2409,6 @@ export class Runtime {
 		if (t.phase !== "open") return;
 		this.outcome(last, false);
 		if (t.retries < this.config.retries) {
-			await this.adviseOnRepeat(id, reason).catch((err) => this.emit(`${id}: advisor consult failed: ${(err as Error).message}`, { task: id }));
 			// Forward-looking economics: is another attempt worth more than handing the task to root?
 			const failures = t.attempts.filter((x) => d.attempts[x]?.purpose === "implement" && ["FAILED", "SUCCEEDED"].includes(d.attempts[x].status)).length;
 			const k = last ? this.workerKey(last) : undefined;
@@ -2252,7 +2421,8 @@ export class Runtime {
 				this.emit(`${id} FAILED: further worker attempts are not worth their expected cost (${dec.why}); take it over or resolve retry: ${reason.slice(0, 1000)}`, { task: id, attention: true });
 				return;
 			}
-			const opts = dec.action === "escalate-effort" && dec.worker ? { role: dec.worker.role, thinking: dec.worker.thinking } : { worker: last?.worker, thinking: last?.thinking };
+			await this.adviseOnRepeat(id, reason).catch((err) => this.emit(`${id}: advisor consult failed: ${(err as Error).message}`, { task: id }));
+			const opts = dec.action === "escalate-effort" && dec.worker ? { worker: last?.worker, role: dec.worker.role, thinking: dec.worker.thinking } : { worker: last?.worker, thinking: last?.thinking };
 			await this.mutate((L) => {
 				if (L.tasks[id].candidate !== t.candidate || L.tasks[id].specVersion !== t.specVersion) return;
 				ops.deferRework(L, id, { rework: reason.slice(0, 5000), ...opts });
@@ -2339,6 +2509,19 @@ export class Runtime {
 		};
 		const id = p.task;
 		switch (p.action) {
+			case "takeover": {
+				const tid = need(id, "task");
+				const reason = need(p.note, "note (reason)");
+				return this.mutate((d) => {
+					const t = d.tasks[tid];
+					if (!t?.candidate || d.revisions[t.candidate].status !== "submitted" || d.project.state !== "OPEN")
+						throw new LedgerError(`${tid}: takeover requires a submitted candidate`);
+					if (t.checking || activeAttempts(d, t).length) throw new LedgerError(`${tid}: wait for work to finish`);
+					ops.block(d, tid, "root repair: " + reason);
+					t.takeover = t.candidate;
+					return `${tid} root repair reserved for ${t.candidate}. Edit the scoped files then resolve recheck.`;
+				}, "takeover");
+			}
 			case "retry": {
 				const t = this.snapshot!.tasks[need(id, "task")];
 				if (!t) throw new LedgerError(`unknown task ${id}`);
@@ -2347,6 +2530,7 @@ export class Runtime {
 				// Escalation to a reasoning role: consult it, then hand its answer to the implementer.
 				const r = role ? this.roles.get(role) : undefined;
 				if (role && !r) throw new LedgerError(`unknown role ${role}`);
+				if (r && isSol(this.modelOf(r))) throw new LedgerError("Submit a Sol consultation packet via delegate first, then retry with its decision in note.");
 				let consulted = "";
 				if (r?.readOnly) {
 					const d = this.snapshot!;
@@ -2357,13 +2541,13 @@ export class Runtime {
 						`Criteria: ${t.criteria.map((c) => `${c.id}: ${c.text}${c.check ? ` [${c.check}]` : ""}`).join("; ")}`,
 						t.blocker ? `Blocker: ${t.blocker}` : t.note ? `Last failure: ${t.note}` : "",
 						last?.completion ? `Last attempt (${last.worker}): ${last.completion.summary} ${last.completion.unresolved?.join("; ") ?? ""}` : "",
-						last?.ptr ? `Transcript: ${last.ptr}` : "",
+						t.candidate ? this.reviewReport(t.id, t.candidate) : "",
 						p.note ? `Root's question: ${p.note}` : "",
 						"Give the implementer a precise, actionable resolution.",
 					]
 						.filter(Boolean)
 						.join("\n");
-					consulted = await this.consult({ role: role!, task: question });
+					consulted = await this.consult({ role: role!, task: question }, undefined, "retry");
 					guidance = `${p.note ? `${p.note}\n` : ""}Advice from ${role}: ${consulted.split("\n").slice(1).join("\n").slice(0, 2000)}`;
 					role = undefined;
 				}
@@ -2383,7 +2567,7 @@ export class Runtime {
 					});
 				}
 				const worker = p.fresh ? undefined : t.attempts.map((x) => this.snapshot!.attempts[x]).filter((a) => a.purpose === "implement").at(-1)?.worker;
-				const a = await this.enqueueImplement(id!, { worker, role });
+				const a = await this.enqueueImplement(id!, { worker, role, fresh: p.fresh });
 				await this.execute({ tasks: this.focus ? [...this.focus, id!] : undefined });
 				return `${consulted ? `${consulted.split("\n")[0]}\n` : ""}${id} retry queued ${a.id} (${a.worker})`;
 			}
@@ -2396,6 +2580,13 @@ export class Runtime {
 				const tid = need(id, "task");
 				const t = this.snapshot!.tasks[tid];
 				if (!t?.candidate) throw new LedgerError(`${tid}: no candidate`);
+				if (t.phase === "blocked" && t.takeover === t.candidate) {
+					await this.mutate((d) => {
+						if (d.tasks[tid].takeover !== t.candidate || d.tasks[tid].candidate !== t.candidate)
+							throw new LedgerError("takeover candidate changed");
+						return ops.resume(d, tid, "root repair complete");
+					});
+				}
 				const drift = await this.detectDrift(tid);
 				if (drift) return drift;
 				const r = await this.runChecks(tid);
@@ -2587,7 +2778,7 @@ export class Runtime {
 	}
 
 	/** Adjudicate: accept acceptable tasks, run final integration checks, decide the project outcome. */
-	async finalize(o: { tasks?: string[]; outcome?: "COMPLETED" | "FAILED" | "CANCELLED"; reason?: string } = {}): Promise<string> {
+	async finalize(o: { tasks?: string[]; outcome?: "COMPLETED" | "FAILED" | "CANCELLED"; reason?: string; detail?: Detail } = {}): Promise<string> {
 		await this.init();
 		const lines: string[] = [];
 		const project = this.snapshot!.project;
@@ -2628,19 +2819,19 @@ export class Runtime {
 			this.stopChecks();
 			await Promise.allSettled([...this.running.values()]);
 			const ec = this.recordOutcome(this.snapshot!, o.outcome);
-			if (ec) lines.push(ec);
+			if (ec && o.detail !== "minimal") lines.push(ec);
 			return lines.join("\n");
 		}
 		const d = this.snapshot!;
 		const pending = Object.values(d.tasks).filter((t) => t.required && t.phase !== "done");
 		if (pending.length) {
-			lines.push(`not complete:\n${pending.map((t) => `  ${formatTask(d, t)}${explainBlocked(d, t).length ? ` [${explainBlocked(d, t).join("; ")}]` : ""}`).join("\n")}`);
+			lines.push(`not complete:\n${pending.map((t) => o.detail === "minimal" ? taskReport(d, t) : `  ${formatTask(d, t)}${explainBlocked(d, t).length ? ` [${explainBlocked(d, t).join("; ")}]` : ""}`).join("\n")}`);
 			return lines.join("\n");
 		}
 		if (this.busyForFinalization()) return [...lines, "not complete: work still queued or running"].join("\n");
 		this.finalizing = true;
 		try {
-			return await this.finishStable(d, lines);
+			return await this.finishStable(d, lines, o.detail === "minimal");
 		} catch (err) {
 			return [...lines, `not complete: ${(err as Error).message}`].join("\n");
 		} finally {
@@ -2655,7 +2846,7 @@ export class Runtime {
 			Object.values(d.attempts).some((a) => a.status === "RUNNING" || a.status === "QUEUED");
 	}
 
-	private async finishStable(d: LedgerData, lines: string[]): Promise<string> {
+	private async finishStable(d: LedgerData, lines: string[], minimal: boolean): Promise<string> {
 		// Bind the final checks and all task acceptances to the same stable workspace.
 		const ws = await capture(this.root, undefined, { git: this.isGit });
 		const xs: { c: (typeof d.project.checks)[number]; x: Awaited<ReturnType<Runtime["exec"]>> }[] = [];
@@ -2695,14 +2886,19 @@ export class Runtime {
 			const ids = xs.map(({ x }) => ops.execution(L, { command: x.command, cwd: x.cwd, exitCode: x.exitCode, timedOut: x.timedOut, ms: x.ms, ptr: x.ptr, tail: x.tail }).id);
 			L.project.final = { workspace: ws.digest, executions: ids, at: new Date().toISOString() };
 			const gaps = projectGaps(L);
-			return gaps.length ? `project incomplete: ${gaps.join("; ")}` : ops.finish(L, "COMPLETED");
+			return gaps.length ? (minimal ? "project incomplete" : `project incomplete: ${gaps.join("; ")}`) : ops.finish(L, "COMPLETED");
 		}, "final");
-		for (const { c, x } of xs) lines.push(`final ${c.id} ${x.exitCode === 0 && !x.timedOut ? "PASS" : `FAIL (exit ${x.exitCode})\n${x.tail.slice(-800)}`} \`${x.command}\``);
+		for (const [i, { c, x }] of xs.entries()) {
+			const ref = this.snapshot!.project.final?.executions[i];
+			const verdict = x.exitCode === 0 && !x.timedOut ? "PASS" :
+				`FAIL (${x.timedOut ? "timeout" : "exit " + x.exitCode}) ${ref}\n${x.tail.slice(minimal ? -320 : -800)}`;
+			lines.push(`final ${c.id} ${verdict}` + (minimal ? "" : ` \`${x.command}\``));
+		}
 		lines.push(result);
 		if (this.snapshot!.project.state === "COMPLETED") {
 			this.auto = false;
 			const ec = this.recordOutcome(this.snapshot!, "COMPLETED");
-			if (ec) lines.push(ec);
+			if (ec && !minimal) lines.push(ec);
 		}
 		return lines.join("\n");
 	}
@@ -2783,7 +2979,7 @@ export class Runtime {
 	}
 
 	/** Inspect a task, attempt, revision, evidence or execution; compare two revisions. */
-	async inspect(id: string, compare?: string): Promise<string> {
+	async inspect(id: string, compare?: string, detail: Detail = "minimal"): Promise<string> {
 		const d = this.snapshot!;
 		if (compare) {
 			const a = d.revisions[id];
@@ -2797,9 +2993,23 @@ export class Runtime {
 		}
 		if (d.tasks[id]) {
 			const t = d.tasks[id];
+			if (detail !== "full") return taskReport(d, t, detail === "diagnostic");
 			return `${formatTask(d, t, true)}\n  history: ${t.history.slice(-6).map((h) => h.event).join(" | ")}`;
 		}
-		if (d.attempts[id]) return JSON.stringify(d.attempts[id], null, 1).slice(0, 4000);
+		if (d.attempts[id]) {
+			const a = d.attempts[id];
+			if (detail !== "full") return attemptReport(a, detail === "diagnostic");
+			return JSON.stringify({ ptr: a.ptr, completion: a.completion, ...a }, null, 1);
+		}
+		if (detail !== "full") {
+			const r = d.revisions[id];
+			const e = d.evidence[id];
+			const x = d.executions[id];
+			const record = r ? { id, status: r.status, authors: r.authors, changed: r.changed, outOfScope: r.outOfScope,
+				evidence: Object.values(d.evidence).filter((v) => v.revision === id).map((v) => [v.id, v.criterion, v.result, v.status]) }
+				: e ? { ...e, ptr: undefined } : x ? { ...x, ptr: undefined } : undefined;
+			if (record) return bounded(JSON.stringify(record), detail === "diagnostic" ? 6000 : 1000, `status id=${id} detail=full`);
+		}
 		if (d.revisions[id]) {
 			const r = d.revisions[id];
 			const ev = Object.values(d.evidence).filter((e) => e.revision === id);
@@ -2815,7 +3025,6 @@ export class Runtime {
 		const d = this.snapshot;
 		if (!d) return undefined;
 		if (this.finalizing || this.draining.size) return "Wait for final checks or cancelled workers to finish";
-		if (!d.locks.length && !Object.values(d.tasks).some((t) => t.checking)) return undefined;
 		let key: string;
 		try {
 			key = this.normalize(path);
@@ -2825,7 +3034,15 @@ export class Runtime {
 		const checking = checkingTask(d, key);
 		if (checking) return path + " is locked by checks on " + checking.id;
 		const l = d.locks.find((x) => (x.mode === "write" || x.mode === "guard" || this.config.strictReads) && overlaps(x.key, key));
-		if (!l) return undefined;
+		if (!l) {
+			for (const t of Object.values(d.tasks)) {
+				if (!t.candidate || t.takeover === t.candidate || d.project.state !== "OPEN") continue;
+				const r = d.revisions[t.candidate];
+				if (r.status === "submitted" && r.attempt && t.write.some((w) => overlaps(w, key)))
+					return `${path} belongs to ${t.candidate}. Resolve retry with guidance, or takeover with a reason before editing.`;
+			}
+			return undefined;
+		}
 		const a = d.attempts[l.attempt];
 		return `${path} is locked by ${a?.worker ?? l.attempt} (${a?.task ?? "?"} ${l.mode}); wait or cancel it`;
 	}
@@ -2853,7 +3070,7 @@ export class Runtime {
 }
 
 export interface ResolveParams {
-	action: "retry" | "verify" | "recheck" | "reopen" | "block" | "unblock" | "evidence" | "dismiss" | "publish" | "rollback" | "priority" | "accept";
+	action: "takeover" | "retry" | "verify" | "recheck" | "reopen" | "block" | "unblock" | "evidence" | "dismiss" | "publish" | "rollback" | "priority" | "accept";
 	task?: string;
 	note?: string;
 	role?: string;

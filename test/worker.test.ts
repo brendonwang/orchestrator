@@ -142,6 +142,8 @@ test("compact keeps head and tail", () => {
 
 test("completion parsing validates structure", () => {
 	assert.equal(parseCompletion("no line").error, "no COMPLETION line");
+	const fenced = parseCompletion('COMPLETION:\n```json\n{"status":"failed","criteria":[{"id":"c1","result":"FAIL","location":"x.py:42"}]}\n```');
+	assert.equal(fenced.completion?.criteria?.[0].location, "x.py:42");
 	assert.match(parseCompletion("x\nCOMPLETION {bad").error!, /not valid JSON/);
 	assert.match(parseCompletion('COMPLETION {"status":"great"}').error!, /status must be/);
 	const ok = parseCompletion('report\n`COMPLETION {"status":"blocked","summary":"s","escalation":{"question":"which API?"},"criteria":[{"id":"c1","result":"MAYBE"}]}`');

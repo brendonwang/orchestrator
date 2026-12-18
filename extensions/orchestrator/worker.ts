@@ -68,6 +68,8 @@ export interface Dispatch {
 	timeoutMs: number;
 	signal?: AbortSignal;
 	onProgress?: (line: string) => void;
+	/** Packet exchanges have their own JSON contract. Never truncate JSON or request COMPLETION repair. */
+	packetJson?: boolean;
 	/** Require a COMPLETION line (default true); one repair turn if missing. */
 	structured?: boolean;
 	/** Tool override for the repair turn. */
@@ -155,7 +157,7 @@ export function parseCompletion(text: string): { completion?: Completion; prose:
 	const raw = lines
 		.slice(idx)
 		.join("\n")
-		.replace(/^\s*`*COMPLETION\s*/, "")
+		.replace(/^\s*`*COMPLETION\s*:?\s*(?:```(?:json)?\s*)?/, "")
 		.replace(/`+\s*$/, "")
 		.trim();
 	let j: any;
@@ -175,7 +177,8 @@ export function parseCompletion(text: string): { completion?: Completion; prose:
 	if (Array.isArray(j.criteria)) {
 		c.criteria = j.criteria
 			.filter((x: any) => x && typeof x.id === "string")
-			.map((x: any) => ({ id: x.id, result: RESULTS.includes(x.result) ? x.result : "NOT_RUN", note: typeof x.note === "string" ? x.note.slice(0, 500) : undefined }));
+			.map((x: any) => ({ id: x.id, result: RESULTS.includes(x.result) ? x.result : "NOT_RUN", note: typeof x.note === "string" ? x.note.slice(0, 500) : undefined,
+				...(typeof x.location === "string" ? { location: x.location.slice(0, 200) } : {}) }));
 	}
 	if (Array.isArray(j.unresolved)) c.unresolved = j.unresolved.filter((x: any) => typeof x === "string").map((x: string) => x.slice(0, 300));
 	if (Array.isArray(j.probes)) {
@@ -272,7 +275,8 @@ async function runOnce(d: Dispatch, promptFile: string, sessions: string, transc
 	let timedOut = false;
 	const exitCode = await new Promise<number>((resolve) => {
 		const spawned = Date.now();
-		const proc = spawn(inv.command, inv.args, { cwd: d.cwd, detached: process.platform !== "win32", shell: false, stdio: ["ignore", "pipe", "pipe"] });
+		const proc = spawn(inv.command, inv.args, { cwd: d.cwd, env: { PYTHONDONTWRITEBYTECODE: "1", ...process.env },
+			detached: process.platform !== "win32", shell: false, stdio: ["ignore", "pipe", "pipe"] });
 		let buf = "";
 		proc.stdout.setEncoding("utf8");
 		const line = (l: string) => {
@@ -378,12 +382,13 @@ export async function runWorker(d: Dispatch): Promise<WorkerResult> {
 		);
 		usage = addUsage(usage, repair.state.usage);
 		const fixed = parseCompletion(repair.state.final);
-		if (fixed.completion) parsed = { completion: fixed.completion, prose: parsed.prose };
+		if (fixed.completion && !infraError(repair) && repair.exitCode === 0 && !repair.state.error)
+			parsed = { completion: fixed.completion, prose: parsed.prose };
 		else malformed = parsed.error;
 		run = { ...run, state: { ...run.state, model: repair.state.model ?? run.state.model } };
 	}
 
-	const c = compact(parsed.prose, d.role.maxChars);
+	const c = d.packetJson ? { text: run.state.final.trim(), truncated: false } : compact(parsed.prose, d.role.maxChars);
 	return {
 		worker: d.worker,
 		role: d.role.name,

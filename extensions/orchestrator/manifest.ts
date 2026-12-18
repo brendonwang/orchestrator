@@ -203,13 +203,24 @@ async function entryFor(root: string, rel: string, started: number): Promise<Ent
 	return { p: rel, t: "f", x: (st.mode & 0o111) !== 0, h: await hashFile(abs, st, started) };
 }
 
+/** Keep tracked files and explicitly declared cache artifacts in revision identity. */
+export function generatedBytecode(rel: string, scope = ""): boolean {
+	return /(?:^|\/)__pycache__\/[^/]+\.pyc$/.test(rel) &&
+		!/(?:^|\/)__pycache__(?:\/|$)/.test(scope);
+}
+
+function gitPaths(list: string, scope = ""): string[] {
+	// git ls-files -t prefixes untracked paths with "? ".
+	return list.split("\0").filter((p) => p && !(p.startsWith("? ") && generatedBytecode(p.slice(2), scope))).map((p) => p.slice(2));
+}
+
 function excluded(rel: string): boolean {
 	// Pi can be started in any package of a monorepo.
 	return `/${rel}/`.includes(`/${STATE_EXCLUDE}/`);
 }
 
-async function walk(root: string, rel: string, out: Entry[], started: number, explicit: boolean): Promise<void> {
-	if (excluded(rel)) return;
+async function walk(root: string, rel: string, out: Entry[], started: number, explicit: boolean, scope = rel): Promise<void> {
+	if (excluded(rel) || generatedBytecode(rel, scope)) return;
 	const e = await entryFor(root, rel, started);
 	if (e === null) return;
 	if (e !== "dir") {
@@ -224,7 +235,7 @@ async function walk(root: string, rel: string, out: Entry[], started: number, ex
 	} catch (err) {
 		throw new SnapshotError(`unreadable dir ${rel || "."}: ${(err as Error).message}`);
 	}
-	for (const n of names.sort()) await walk(root, rel ? `${rel}/${n}` : n, out, started, false);
+	for (const n of names.sort()) await walk(root, rel ? `${rel}/${n}` : n, out, started, false, scope);
 }
 
 function git(cwd: string, args: string[]): Promise<string> {
@@ -260,7 +271,7 @@ export async function capture(root: string, scopes?: string[], opts: { git?: boo
 		if (useGit) {
 			let listed: string[];
 			try {
-				listed = (await git(root, ["ls-files", "-co", "--exclude-standard", "-z", "--full-name"])).split("\0").filter(Boolean);
+				listed = gitPaths(await git(root, ["ls-files", "-t", "-co", "--exclude-standard", "-z", "--full-name"]));
 			} catch (err) {
 				throw new SnapshotError(`git ls-files failed: ${(err as Error).message}`);
 			}
@@ -292,7 +303,7 @@ export async function capture(root: string, scopes?: string[], opts: { git?: boo
 			let listed: string[] | null = null;
 			if (useGit) {
 				try {
-					listed = (await git(root, ["ls-files", "-co", "--exclude-standard", "-z", "--full-name", "--", `:(literal)${disk}`])).split("\0").filter(Boolean);
+					listed = gitPaths(await git(root, ["ls-files", "-t", "-co", "--exclude-standard", "-z", "--full-name", "--", `:(literal)${disk}`]), disk);
 					if (existsSync(join(root, disk)) && !listed.includes(disk)) {
 						const ignored = await git(root, ["check-ignore", "-q", "--", disk]).then(
 							() => true,

@@ -52,6 +52,10 @@ npm run bench:live -- --tiers my-tiers.json            # a different tier mappin
 
 The first three are small enough that one capable agent finishes in a single pass, so a sensible root may not delegate (in earlier runs, `small-fix` and `integration-bug` never did). The three `delegation` tasks are sized so that parallel work, independent verification or keeping noisy output out of the root context has a real payoff.
 
+### Consultation workloads
+
+The default sweep excludes the consultation suite. The synthetic `embedding-mmd` and `ontology-relations` cases exercise the same handoff on each revision. Run `npm run bench:live -- --suite consultation --variants orchestrated --trials 3` with identical fixtures, tiers and settings on both revisions. Check model access and billing before running live trials. Compare passing criteria, total usage per success including Luna preparation and repairs, and Sol uncached input per question. Count follow-ups under the initial worker. Inspect packet and evidence counts to confirm that the intended handoffs occurred.
+
 ### Scoring and reports
 
 - Each task is scored by a hidden `check/check.mjs` the agent never sees. New checks print per-criterion results through `tasks/_lib/criteria.mjs`, so a run reports `passed/total` criteria and the names of the failed ones, not only pass/fail. A run passes only if every criterion passes.

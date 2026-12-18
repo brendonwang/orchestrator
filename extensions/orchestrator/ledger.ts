@@ -118,6 +118,8 @@ export interface Task {
 	size?: "xs" | "s" | "m" | "l" | "xl";
 	phase: Phase;
 	blocker?: string;
+	/** Candidate reserved for an explicit root repair while blocked. */
+	takeover?: string;
 	note?: string;
 	/** Root guidance carried into every later assignment (not part of the spec). */
 	guidance?: string;
@@ -167,7 +169,7 @@ export interface Completion {
 	status: "success" | "partial" | "blocked" | "failed";
 	summary: string;
 	checks?: { command: string; result: Result }[];
-	criteria?: { id: string; result: Result; note?: string }[];
+	criteria?: { id: string; result: Result; note?: string; location?: string }[];
 	unresolved?: string[];
 	escalation?: { to?: string; question: string };
 	/** Proposed probes (design and verify dispatches). */
@@ -196,6 +198,12 @@ export interface Usage {
 }
 
 export interface Attempt {
+	/** Private consultation metadata. Only counts and origin are exported. */
+	origin?: "delegate" | "advisor" | "classifier" | "retry" | "evidence" | "packet" | "followup";
+	packet?: { key: string; pins: Record<string, string>; evidenceCount: number; bytes: number; result?: "decision" | "needs_evidence" };
+	sessionMode?: "fresh" | "resumed" | "missing" | "incompatible" | "reset";
+	assignment?: { goal: string; details: string; criteria: Record<string, string>; inputs: string; guidance: string };
+	repair?: string;
 	/** Consultations have no task record to carry their requirements. */
 	requiredTools?: string[];
 	specVersion?: number;
@@ -1735,6 +1743,7 @@ export const ops = {
 		if (t.phase === "done" || t.phase === "cancelled") throw new LedgerError(`${id}: is ${taskState(d, t)}`, "state");
 		for (const a of activeAttempts(d, t)) ops.cancelAttempt(d, a.id, reason);
 		t.phase = "blocked";
+		t.takeover = undefined;
 		t.blocker = reason;
 		if (t.candidate) unpublish(d, id, t.candidate);
 		invalidateConsumers(d, id, reason);
@@ -1759,6 +1768,7 @@ export const ops = {
 		if (t.phase !== "blocked" && t.phase !== "failed") throw new LedgerError(`${id}: is ${taskState(d, t)}; nothing to resume`, "state");
 		t.phase = "open";
 		t.blocker = undefined;
+		t.takeover = undefined;
 		t.inputRestarts = 0;
 		t.retries = 0;
 		if (note) t.note = note;

@@ -160,7 +160,7 @@ export const DEFAULT_CONFIG: Config = {
 	probes: "design",
 	verification: "risk",
 	escalateAfter: 2,
-	advisor: "large",
+	advisor: "medium",
 	autoAccept: "substantial",
 	limits: {},
 	maxQueued: 64,
@@ -185,9 +185,12 @@ export const DEFAULT_CONFIG: Config = {
 /** Roles without file-editing tools cannot take implement dispatches. */
 const MUTATING = new Set(["edit", "write"]);
 
+export const isSol = (model?: string) => model?.split("/").at(-1) === "gpt-6.2-sol";
+
 /** Describe the same resolved allowlists that worker.ts passes to pi. */
+
 export function roleCapabilities(roles: Map<string, Role>): string {
-	return "Role [allowed tools]: " + [...roles.values()].map((r) => `${r.name} [${r.tools.join(",") || "no tools"}]`).join("; ");
+	return "Role [allowed tools]: " + [...roles.values()].map((r) => isSol(r.model) ? `${r.name} [consultation packet, no tools]` : `${r.name} [${r.tools.join(",") || "no tools"}]`).join("; ");
 }
 
 export function bundledAgentsDir(): string {

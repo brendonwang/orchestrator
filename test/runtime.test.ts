@@ -227,6 +227,7 @@ test("root edits after submission become a root-authored revision that is rechec
 	await s.rt.execute();
 	await s.rt.wait("all");
 	assert.equal(state(s.rt, "D"), "SUBMITTED");
+	assert.match(s.rt.guard("d/x")!, /takeover/);
 	await s.write("d/x", "root fix");
 	const fin = await s.rt.finalize({ tasks: ["D"] });
 	assert.match(fin, /resubmitted as D@r2 \(root-authored\)/);
@@ -239,7 +240,7 @@ test("root edits after submission become a root-authored revision that is rechec
 test("root cannot edit inside a running worker's locked scope", async () => {
 	let release!: () => void;
 	const gate = new Promise<void>((r) => (release = r));
-	const s = await setup({ "L:implement": async () => (await gate, ok()) });
+	const s = await setup({ "L:implement": async () => (await gate, ok("done", [{ id: "c1", result: "PASS" }])) });
 	await s.rt.plan({ tasks: [{ id: "L", goal: "l", write: ["lib"], criteria: ["ok"] }] });
 	await s.rt.execute();
 	await sleep(50);
@@ -247,6 +248,7 @@ test("root cannot edit inside a running worker's locked scope", async () => {
 	assert.equal(s.rt.guard("other/x.ts"), undefined);
 	release();
 	await s.rt.wait("all");
+	assert.equal(state(s.rt, "L"), "DONE");
 	assert.equal(s.rt.guard("lib/x.ts"), undefined);
 });
 
@@ -916,7 +918,7 @@ test("a criterion failing on consecutive revisions consults the advisor once; re
 			},
 			consult: (d) => ({ completion: { status: "success", summary: "advice" }, output: d.role.name === "large" ? "Use BigInt for every component, not Number." : "answer" }),
 		},
-		{ retries: 3, efforts: [] as any },
+		{ retries: 3, efforts: [] as any, advisor: "large" },
 	);
 	w = s.write;
 	await s.rt.plan({ tasks: [{ id: "E", goal: "e", write: ["e"], criteria: [{ id: "c1", text: "good", check: "grep -q good e/x" }] }] });
@@ -927,7 +929,7 @@ test("a criterion failing on consecutive revisions consults the advisor once; re
 	assert.equal(advice.length, 1, "one advisor consult for the streak");
 	const impl = s.calls.filter((c) => c.id === "E" && c.purpose === "implement");
 	assert.equal(impl.length, 3);
-	assert.match(impl[2].brief, /Advice from large after c1 failed repeatedly: Use BigInt/);
+	assert.match(impl[2].brief, /Advice from medium after c1 failed repeatedly: Use BigInt/);
 	assert.equal(impl[1].worker, impl[0].worker, "rework continues the implementer's session");
 	assert.match(impl[1].brief, /continue in this session; goal, details and acceptance criteria are unchanged/);
 	assert.doesNotMatch(impl[1].brief, /\nGoal: /);
@@ -1879,7 +1881,7 @@ test("isolated workers with reciprocal strict reads release their locks before w
 	assert.equal(count, 3, "one stale implementation is rebuilt against the new input");
 });
 
-test("resuming a worker after a spec change sends the full new assignment", async () => {
+test("resuming a worker after a spec change sends changed inputs and criteria without repeating the goal", async () => {
 	const s = await setup({}, { retries: 0 });
 	await s.rt.plan({ tasks: [{ ...checkedTask("A"), criteria: [{ text: "version", check: "false" }] }] });
 	await s.rt.execute();
@@ -1890,7 +1892,7 @@ test("resuming a worker after a spec change sends the full new assignment", asyn
 	assert.equal(s.calls[0].worker, s.calls[1].worker);
 	assert.match(s.calls[1].brief, /Read: spec/);
 	assert.match(s.calls[1].brief, /runtime will run: .true/);
-	assert.doesNotMatch(s.calls[1].brief, /unchanged since/);
+	assert.doesNotMatch(s.calls[1].brief, /unchanged since|Goal: A/);
 });
 
 test("narrowing execution parks previously queued attempts until the focus expands", async () => {
@@ -2108,28 +2110,260 @@ test("API-equivalent budget holds unknown prices, concurrent consultations and r
 	assert.match(retry.rt.overBudget(retry.rt.snapshot!)!, /cost/);
 });
 
-test("Sol medium-first checks once, escalates with the candidate and stops after two attempts", async () => {
-	for (const passesAt of [1, 2, 3]) {
-		const efforts: (string | undefined)[] = [];
-		const { rt, calls } = await setup({ consult: (d, n) => {
-			efforts.push(d.role.thinking);
-			return { output: n === passesAt ? "correct" : "partial", usage: charged(0.01) };
-		} }, { preset: "codex", solEffort: "medium-first" });
-		const response = await rt.consult({ role: "large", task: "derive", candidateCheck: "grep -qx correct || { echo two-misses; exit 1; }" });
-		assert.deepEqual(efforts, passesAt === 1 ? ["medium"] : ["medium", "high"]);
-		assert.match(response, passesAt < 3 ? /check PASS/ : /check FAIL/);
-		assert.match(response, passesAt === 1 ? /0.010000 API-equivalent, \d+ms/ : /0.020000 API-equivalent, \d+ms/);
-		const summary = rt.trial.checkedConsults[0];
-		assert.equal(summary.attempts.length, efforts.length);
-		assert.equal(summary.apiEquivalent, 0.01 * efforts.length);
-		assert.equal(summary.result, passesAt < 3 ? "pass" : "fail");
-		assert.ok(summary.estimates!.medium.cost < summary.estimates!.high.cost);
-		if (passesAt > 1) {
-			assert.match(calls[1].brief, /partial[\s\S]*grep -qx correct[\s\S]*two-misses/);
-			assert.equal(calls[1].worker, calls[0].worker);
-		}
+const decision = JSON.stringify({
+	status: "decision", decision: "Exclude diagonal terms", rationale: "Distinct pairs only",
+	implementation_guidance: "Use i != j", assumptions: ["IID"], validation: "Check n=2",
+});
+const mmd = {
+	question: "Determine the unbiased MMD estimator.", observed: 0.0389099, expected_range: [0.005, 0.025],
+	evidence: [{ source: "estimator.py", lines: [2, 2] }], deliverable: { formula: true, implementation_guidance: true },
+};
+
+test("embedding: Terra submits verified Luna evidence to tool-free Sol, with no automatic correction or cost cap", async () => {
+	const s = await setup({
+		"consult:small-scout": (d) => {
+			assert.match(d.role.prompt, /Extract evidence/);
+			return { output: JSON.stringify({ evidence: mmd.evidence, observed: mmd.observed }) };
+		},
+		"consult:large": (d) => {
+			assert.deepEqual(d.role.tools, []);
+			assert.equal(d.role.context, false);
+			assert.equal(d.noTools, true);
+			assert.equal(d.structured, false);
+			assert.equal(d.role.thinking, "medium");
+			assert.doesNotMatch(d.task, /irrelevant/);
+			assert.match(d.task, /mean\(kernel\)/);
+			return { output: decision, usage: charged(0.09) };
+		},
+	}, { preset: "codex", solEffort: "medium-first" });
+	await s.write("estimator.py", "# irrelevant\nreturn mean(kernel)\n# irrelevant");
+	const result = await s.rt.delegate([{ role: "small-scout", task: mmd.question, prepareEvidence: true }]);
+	const evidence = JSON.parse(result.text.split("\n").find((l) => l.startsWith("{"))!).evidence;
+	assert.equal(evidence[0].excerpt, "return mean(kernel)");
+	assert.equal(evidence[0].digest.length, 64);
+	const response = await s.rt.delegate([{ role: "large", consultation: { ...mmd, evidence }, candidateCheck: "false" }]);
+	assert.match(response.text, /Exclude diagonal terms/);
+	assert.match(response.text, /Candidate check FAIL/);
+	assert.match(response.text, /0.090000 API-equivalent/);
+	assert.equal(s.calls.length, 2);
+	assert.equal(s.rt.trial.checkedConsults[0].result, "fail");
+	const report = s.rt.trial.summary(s.rt.snapshot!);
+	assert.deepEqual(report.workers.map((w) => w.origin), ["evidence", "packet"]);
+	assert.equal(report.workers[1].consultationResult, "decision");
+	assert.ok(report.workers[1].packetBytes! > 0);
+	assert.doesNotMatch(JSON.stringify(report), /mean\(kernel\)|estimator\.py|Exclude diagonal/);
+	await s.write("estimator.py", "# drift\nreturn mean(kernel)");
+	assert.match(await s.rt.consult({ role: "large", consultation: { ...mmd, evidence } }), /Stale evidence/);
+	assert.equal(s.calls.length, 2);
+});
+
+test("ontology: a request for more original evidence returns to Terra and resumes only the same question", async () => {
+	const s = await setup({ consult: (_d, n) => ({ output: n === 1
+		? JSON.stringify({ status: "needs_evidence", requests: ["schema line 2"] }) : decision }) }, { preset: "codex" });
+	await s.write("schema", "subClassOf\ninverseOf");
+	const packet = { question: "Which relation is transitive?", deliverable: { relation: true }, evidence: [{ source: "schema", lines: [1,1] }] };
+	const first = await s.rt.delegate([{ role: "large", consultation: packet, candidateCheck: "false" }]);
+	assert.match(first.text, /needs_evidence/);
+	assert.doesNotMatch(first.text, /Candidate check/);
+	assert.equal(s.calls.length, 1);
+	const followup = { role: "large", worker: s.calls[0].worker, consultation: { ...packet, evidence: [{ source: "schema", lines: [2,2] }] } };
+	assert.match(await s.rt.consult({ ...followup, consultation: { ...packet, question: "Another question" } }), /same question/);
+	assert.match(await s.rt.consult(followup), /decision/);
+	assert.equal(s.calls[1].worker, s.calls[0].worker);
+	assert.doesNotMatch(s.calls[1].brief, /subClassOf/);
+	assert.match(s.calls[1].brief, /inverseOf/);
+	await s.write("schema", "changed\ninverseOf");
+	assert.match(await s.rt.consult(followup), /Stale evidence/);
+	assert.equal(s.calls.length, 2);
+});
+
+test("Sol requires packets even for aliases, retries, stale queued requests and forced review", async () => {
+	const s = await setup({ consult: () => ({ output: "malformed" }) },
+		{ preset: "codex", roles: { medium: { model: "other/gpt-6.2-sol" } } });
+	await s.write("estimator.py", "first\nsecond");
+	for (const role of ["medium", "large"]) {
+		assert.match(await s.rt.consult({ role, task: "explore" }), /packet/);
+		assert.equal((await s.rt.delegate([{ role, task: "explore" }], { independentReview: true })).count, 0);
+		assert.match(await s.rt.consult({ role, consultation: { ...mmd, evidence: [] } }), /packet/);
+		assert.match(await s.rt.consult({ role, consultation: { ...mmd, deliverable: {} } }), /packet/);
+		assert.match(await s.rt.consult({ role, consultation: mmd, requiredTools: ["read"] }), /packet/);
 	}
-	const normal = await setup({}, { preset: "codex" });
-	await normal.rt.consult({ role: "large", task: "derive", candidateCheck: "false" });
-	assert.deepEqual(Object.values(normal.rt.snapshot!.attempts).map((a) => a.thinking), ["high"]);
+	await s.rt.plan({ tasks: [checkedTask("A")] });
+	await assert.rejects(s.rt.resolve({ action: "retry", role: "medium", task: "A" }), /packet/);
+	const attempt = await s.rt.mutate((d) => ops.enqueue(d, {
+		purpose: "consult", role: "large", brief: "explore", cwd: s.dir, runtime: s.rt.ledger.runtime,
+	}));
+	await s.rt.pump();
+	assert.equal(s.rt.snapshot!.attempts[attempt.id].status, "CANCELLED");
+	assert.equal(s.calls.length, 0);
+	assert.match(await s.rt.consult({ role: "medium", consultation: mmd }), /Invalid consultation response/);
+	assert.equal(s.calls.length, 1);
+});
+
+test("automatic recovery cannot invoke a Sol advisor", async () => {
+	const s = await setup({ implement: () => ok() }, { preset: "codex", advisor: "large", escalateAfter: 1, retries: 1 });
+	await s.rt.plan({ tasks: [{ ...checkedTask("A"), criteria: [{ text: "bad", check: "false" }] }] });
+	await s.rt.execute();
+	await s.rt.wait("all");
+	assert.deepEqual(s.calls.map((c) => c.purpose), ["implement", "implement"]);
+});
+
+test("isolated rework keeps the worker path and restores a full assignment when its session is missing", async () => {
+	for (const missing of [false, true]) {
+		const dirs: string[] = [];
+		const s = await setup({ implement: async (d, n) => {
+			dirs.push(d.cwd);
+			await writeFile(join(d.cwd, "A"), n === 1 ? "bad" : "good");
+			return { ...ok(), ...(missing ? { session: undefined } : {}) };
+		} });
+		await s.rt.plan({ tasks: [{ ...checkedTask("A"), isolate: true, criteria: [{ text: "good", check: "grep good A" }] }] });
+		await s.rt.execute();
+		await s.rt.wait("all");
+		assert.equal(state(s.rt, "A"), "DONE", s.rt.status());
+		assert.equal(dirs.length, 2);
+		assert.equal(dirs[0], dirs[1]);
+		assert.equal(s.calls[1].brief.includes("Goal: A"), missing);
+		assert.match(s.calls[1].brief, /Previous attempt did not pass/);
+		assert.equal(s.rt.snapshot!.attempts.d2.sessionMode, missing ? "missing" : "resumed");
+	}
+});
+
+test("a changed implementation model gets a new worker and a full brief", async () => {
+	const s = await setup({}, { retries: 0 });
+	await s.rt.plan({ tasks: [{ ...checkedTask("A"), criteria: [{ text: "fails", check: "false" }] }] });
+	await s.rt.execute();
+	await s.rt.wait("all");
+	s.rt.roles.set("small", { ...s.rt.roles.get("small")!, model: "p/another" });
+	await s.rt.resolve({ action: "retry", task: "A", note: "fix it" });
+	await s.rt.wait("all");
+	assert.notEqual(s.calls[0].worker, s.calls[1].worker);
+	assert.match(s.calls[1].brief, /Goal: A/);
+	assert.equal(s.rt.snapshot!.attempts.d2.sessionMode, "incompatible");
+});
+
+test("a failed check with uneconomical rework never buys advisory reasoning", async () => {
+	const s = await setup({}, { escalateAfter: 1, retries: 2 });
+	const key = smallKey(s.rt);
+	s.rt.profiles.data.workers[key] = { ...s.rt.profiles.worker(key), rework: { ok: 0, n: 50 } };
+	await s.rt.plan({ tasks: [{ ...checkedTask("A"), criteria: [{ text: "fails", check: "false" }] }] });
+	await s.rt.execute();
+	await s.rt.wait("all");
+	assert.equal(state(s.rt, "A"), "FAILED");
+	assert.deepEqual(s.calls.map((c) => c.purpose), ["implement"]);
+});
+
+test("legacy negative verifier results route only explicit defects back to the owner", async () => {
+	const s = await setup({
+		verify: (_d, n) => n === 1 ? { completion: {
+			status: "failed", summary: "empty vector accepted",
+			criteria: [{ id: "c1", result: "FAIL", location: "dist.py:12", note: "expected ValueError" }, { id: "c2", result: "PASS" }],
+			probes: [{ criterion: "c1", command: "test -f repaired" }],
+			unresolved: ["defect: missing validation for zero features"],
+		} } : ok("verified", [{ id: "c1", result: "PASS" }, { id: "c2", result: "PASS" }]),
+	}, { probes: "off", retries: 1 });
+	await s.rt.plan({ tasks: [{ ...checkedTask("A"), risk: "substantial", criteria: ["dimensions", "normalization"] }] });
+	await s.rt.execute();
+	await s.rt.wait("all");
+	const impl = s.calls.filter((c) => c.purpose === "implement");
+	assert.equal(impl.length, 2, s.rt.status());
+	assert.equal(impl[0].worker, impl[1].worker);
+	assert.match(impl[1].brief, /dist.py:12.*expected ValueError[\s\S]*test -f repaired/);
+	const d = s.rt.snapshot!;
+	assert.equal(state(s.rt, "A"), "DONE");
+	const first = Object.values(d.evidence).filter((e) => e.revision === "A@r1");
+	assert.ok(first.some((e) => e.result === "FAIL"));
+	assert.ok(!first.some((e) => e.result === "PASS"));
+	const attempt = first.find((e) => e.result === "FAIL")!.source.attempt!;
+	assert.match(await s.rt.inspect(attempt, undefined, "diagnostic"), /dist.py:12[\s\S]*test -f repaired/);
+	assert.doesNotMatch(await s.rt.inspect(attempt), /jsonl|brief|usage/);
+	assert.match(await s.rt.inspect(attempt, undefined, "full"), /t.jsonl/);
+});
+
+test("failed reviews without verdicts remain blocked and expose bounded diagnostics", async () => {
+	const s = await setup({ verify: () => ({ completion: {
+		status: "failed", summary: "review interrupted", unresolved: ["defect: unexpected output", "x".repeat(5000)],
+	}, observed: [{ command: "test -f A", ok: false }] }) }, { probes: "off" });
+	await s.rt.plan({ tasks: [{ ...checkedTask("A"), risk: "substantial", criteria: ["output"] }] });
+	await s.rt.execute();
+	await s.rt.wait("all");
+	assert.equal(state(s.rt, "A"), "BLOCKED");
+	const line = await s.rt.inspect("A");
+	assert.match(line, /d\d+ verify.*review interrupted[\s\S]*unexpected output/);
+	assert.ok(line.length < 1500);
+	assert.doesNotMatch(line, /jsonl|history:/);
+	assert.match(s.rt.guard("A")!, /takeover/);
+	await assert.rejects(s.rt.resolve({ action: "takeover", task: "A" }), /reason/);
+	await s.rt.resolve({ action: "takeover", task: "A", note: "owner unavailable" });
+	assert.equal(s.rt.guard("A"), undefined);
+	await s.write("A", "repaired");
+	await s.rt.resolve({ action: "recheck", task: "A" });
+	await s.rt.wait("all");
+	assert.ok(s.rt.snapshot!.revisions["A@r2"].authors.includes("root"));
+	assert.equal(state(s.rt, "A"), "BLOCKED");
+	assert.doesNotMatch(await s.rt.finalize(), /project COMPLETED/);
+});
+
+test("a missing command preserves pending checks and consumes no implementation retry", async () => {
+	const s = await setup({});
+	await s.rt.plan({ tasks: [{ ...checkedTask("A"), criteria: [{ text: "check", check: "unavailable_orch_launcher_4682" }] }] });
+	await s.rt.execute();
+	await s.rt.wait("all");
+	assert.equal(state(s.rt, "A"), "BLOCKED");
+	assert.match(await s.rt.inspect("A"), /check environment x1/);
+	assert.equal(s.rt.snapshot!.tasks.A.retries, 0);
+	assert.deepEqual(s.rt.snapshot!.revisions["A@r1"].pendingChecks, ["c1"]);
+	assert.equal(Object.keys(s.rt.snapshot!.evidence).length, 0);
+	assert.equal(s.calls.length, 1);
+	assert.doesNotMatch(await s.rt.finalize(), /project COMPLETED/);
+});
+
+test("Python preflight preserves paths, arguments and an explicit interpreter", async () => {
+	const { pythonCheck } = await import("../extensions/orchestrator/runtime.ts");
+	const { chmod } = await import("node:fs/promises");
+	const dir = await mkdtemp(join(tmpdir(), "launch-"));
+	const check = (cmd: string) => pythonCheck(cmd, dir, dir);
+	assert.throws(() => check("python -m unittest"), /Missing check launcher/);
+	await writeFile(join(dir, "python3"), "");
+	await chmod(join(dir, "python3"), 0o755);
+	assert.equal(check("python -c 'print(\"python\")'"), "python3 -c 'print(\"python\")'");
+	assert.equal(check(".venv/bin/python a"), ".venv/bin/python a");
+	assert.equal(check("echo python"), "echo python");
+	await writeFile(join(dir, "python"), "");
+	await chmod(join(dir, "python"), 0o755);
+	assert.equal(check("python -m unittest"), "python -m unittest");
+});
+
+test("incomplete positive reviews cannot supply passing evidence even below high risk", async () => {
+	const s = await setup({ verify: () => ok("partial", [{ id: "c1", result: "PASS" }]) }, { probes: "off" });
+	await s.rt.plan({ tasks: [{ ...checkedTask("A"), risk: "substantial", criteria: ["one", "two"] }] });
+	await s.rt.execute();
+	await s.rt.wait("all");
+	assert.equal(state(s.rt, "A"), "BLOCKED");
+	assert.equal(Object.keys(s.rt.snapshot!.evidence).length, 0);
+	assert.match(s.calls.filter((c) => c.purpose === "verify")[1].brief, /Previous report.*incomplete verdict/);
+});
+
+test("minimal final check failures include an execution reference instead of repeating the script", async () => {
+	const s = await setup({});
+	await s.rt.plan({ tasks: [checkedTask("A")], checks: ["# long script\necho wrong; exit 1"] });
+	await s.rt.execute();
+	await s.rt.wait("all");
+	const out = await s.rt.finalize({ detail: "minimal" });
+	assert.match(out, /final final1 FAIL \(exit 1\) x\d+\nwrong/);
+	assert.doesNotMatch(out, /long script|project COMPLETED/);
+});
+
+test("private worktree merges omit generated bytecode while retaining source", async () => {
+	const s = await setup({ implement: async (d) => {
+		await mkdir(join(d.cwd, "__pycache__"));
+		await writeFile(join(d.cwd, "__pycache__/temp.pyc"), "generated");
+		await writeFile(join(d.cwd, "A"), "ok");
+		return ok();
+	} });
+	await s.rt.plan({ tasks: [{ ...checkedTask("A"), isolate: true }] });
+	await s.rt.execute();
+	await s.rt.wait("all");
+	assert.equal(state(s.rt, "A"), "DONE", s.rt.status());
+	assert.equal(await readFile(join(s.dir, "A"), "utf8"), "ok");
+	assert.equal(existsSync(join(s.dir, "__pycache__/temp.pyc")), false);
 });

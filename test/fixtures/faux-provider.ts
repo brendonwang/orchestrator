@@ -4,12 +4,19 @@
  */
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 type Step = { text: string } | { tool: string; args: Record<string, unknown> };
 
 export default function (pi: ExtensionAPI) {
-	const core = createFauxCore({ provider: "faux", models: [{ id: "m" }] });
+	pi.on("tool_call", (event, ctx) => {
+		if (event.toolName !== "read" || event.input.path !== "<worker-log>") return;
+		const runs = join(ctx.cwd, ".pi/orchestrator", ctx.sessionManager.getSessionId(), "runs");
+		event.input.path = join(runs, readdirSync(runs).find((p) => p.endsWith(".jsonl"))!);
+	});
+	const models = [{ id: "m" }, { id: "gpt-6.2-sol" }];
+	const core = createFauxCore({ provider: "faux", models });
 	const steps: Step[] = JSON.parse(readFileSync(process.env.FAUX_SCRIPT!, "utf8"));
 	core.setResponses(
 		steps.map((s) =>
@@ -21,8 +28,6 @@ export default function (pi: ExtensionAPI) {
 		apiKey: "faux",
 		api: core.api as never,
 		streamSimple: core.streamSimple as never,
-		models: [
-			{ id: "m", name: "faux", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 4096 },
-		],
+		models: models.map(({ id }) => ({ id, name: id, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 4096 })),
 	});
 }

@@ -5,7 +5,7 @@
  *
  *   npm run bench:live -- --list
  *   npm run bench:live -- --dry-run
-	*   npm run bench:live                                  # all tasks, all variants, 1 trial
+ *   npm run bench:live                                 # standard tasks and default variants, 1 trial
  *   npm run bench:live -- --suite delegation            # only tasks that should make the root delegate
  *   npm run bench:live -- --tasks small-fix --variants orchestrated --trials 3
  *   npm run bench:live -- --ablation --trials 3            # baseline, reviewed, unreviewed, orchestrated
@@ -21,6 +21,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Attempt } from "../../extensions/orchestrator/ledger.ts";
 import { emptyUsage, foldEvent, newStream, type Usage } from "../../extensions/orchestrator/worker.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -59,8 +60,12 @@ const metaOf = (t: string): TaskMeta => {
 	const f = join(here, "tasks", t, "task.json");
 	return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as TaskMeta) : {};
 };
-const suite = opt("--suite") ?? "all";
-const tasks = list("--tasks") ?? allTasks.filter((t) => suite === "all" || (metaOf(t).suites ?? ["smoke"]).includes(suite));
+const suite = opt("--suite") ?? "standard";
+// Keep the explicit Sol workloads out of the usual quota-consuming sweep.
+const tasks = list("--tasks") ?? allTasks.filter((t) => {
+	const suites = metaOf(t).suites ?? ["smoke"];
+	return suite === "standard" ? !suites.includes("consultation") : suite === "all" || suites.includes(suite);
+});
 const variants = (list("--variants") ?? (argv.includes("--ablation") ? [...ABLATION] : [...DEFAULT_VARIANTS])) as Variant[];
 /** $ per minute of wall time, for the objective J = C + lambda*T. */
 const lambda = Number(opt("--lambda") ?? 0.05);
@@ -96,6 +101,7 @@ for (const r of Object.keys(tiers.roles)) if (!bundled.has(r)) console.warn(`war
 for (const r of bundled) if (!tiers.roles[r]) console.warn(`warning: role "${r}" has no tier; it will use the root model`);
 
 interface Delegation {
+	consultations: { worker: string; origin?: Attempt["origin"]; sessionMode?: Attempt["sessionMode"]; packetBytes?: number; evidenceCount?: number; result?: string }[];
 	/** Tasks in the ledger and how many reached DONE. */
 	tasks: number;
 	done: number;
@@ -232,7 +238,7 @@ function check(task: string, repo: string): { pass: boolean; error?: string; cri
 
 /** Delegation metrics from <repo>/.pi/orchestrator/<session>/ledger.json (the runtime's own record). */
 function delegationOf(repo: string, workerCount: number, task: string): Delegation {
-	const d: Delegation = { tasks: 0, done: 0, implement: 0, verify: 0, consult: 0, design: 0, roles: {}, rework: 0, maxConcurrent: 0, outOfScope: 0 };
+	const d: Delegation = { consultations: [], tasks: 0, done: 0, implement: 0, verify: 0, consult: 0, design: 0, roles: {}, rework: 0, maxConcurrent: 0, outOfScope: 0 };
 	const base = join(repo, ".pi", "orchestrator");
 	const events: [number, number][] = [];
 	if (existsSync(base)) {
@@ -245,8 +251,12 @@ function delegationOf(repo: string, workerCount: number, task: string): Delegati
 				d.tasks += ts.length;
 				d.done += ts.filter((t) => t.phase === "done").length;
 				d.project = l.project?.state ?? d.project;
-				const attempts = Object.values(l.attempts ?? {}) as { purpose: "implement" | "verify" | "consult" | "design"; role: string; status: string; startedAt?: string; endedAt?: string; n?: number }[];
+				const attempts = Object.values(l.attempts ?? {}) as Attempt[];
 				for (const a of attempts) {
+					if (a.purpose === "consult" && a.startedAt) d.consultations.push({
+						worker: a.worker, origin: a.origin, sessionMode: a.sessionMode,
+						packetBytes: a.packet?.bytes, evidenceCount: a.packet?.evidenceCount, result: a.packet?.result,
+					});
 					if (a.status === "QUEUED" || a.status === "CANCELLED") continue;
 					if (a.purpose in d) d[a.purpose]++;
 					d.roles[a.role] = (d.roles[a.role] ?? 0) + 1;

@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -77,13 +77,15 @@ function runRoot(w: Awaited<ReturnType<typeof workspace>>, steps: unknown[]) {
 				error: !!e.message.isError,
 				text: (e.message.content ?? []).map((c: any) => c.text ?? "").join(""),
 			}));
-		return { r, results };
+		const declarations = events.filter((e) => e.type === "message_end" && e.message?.role === "system")
+			.map((e) => (e.message.toolsAdded ?? []).map((tool: any) => tool.name as string));
+		return { r, results, declarations };
 	});
 }
 
 test("plan runs end to end through real pi workers: dispatch, checks, acceptance, finalize", { skip: !existsSync(PI) }, async () => {
 	const w = await workspace();
-	const { r, results } = await runRoot(w, [
+	const { r, results, declarations } = await runRoot(w, [
 		{ tool: "plan", args: { tasks: [{ id: "bad!", goal: "", criteria: [] }] } },
 		{
 			tool: "plan",
@@ -94,7 +96,7 @@ test("plan runs end to end through real pi workers: dispatch, checks, acceptance
 			},
 		},
 		{ tool: "finalize", args: {} },
-		{ tool: "status", args: { id: "T1" } },
+		{ tool: "status", args: { id: "T1", detail: "diagnostic" } },
 		{ text: "done" },
 	]);
 	assert.equal(r.status, 0, r.stderr);
@@ -103,10 +105,14 @@ test("plan runs end to end through real pi workers: dispatch, checks, acceptance
 		["plan", "plan", "finalize", "status"],
 	);
 	const [bad, plan, fin, show] = results;
+	assert.ok(declarations[0].includes("plan") && !declarations[0].includes("finalize"));
+	assert.ok(declarations.slice(1).flat().includes("finalize"));
 	assert.ok(bad.error, "invalid plan is a tool error");
 	assert.match(bad.text, /plan rejected \(\d+\)[\s\S]*bad id[\s\S]*goal required[\s\S]*criterion required/);
 	assert.match(plan.text, /plan v1: \+T1/);
-	assert.match(plan.text, /T1 checks @T1@r1: exists=PASS/);
+	assert.match(plan.text, /exists=PASS/);
+	assert.doesNotMatch(plan.text, /objective:|queued|economics:|econ:|critical order|log:/);
+	assert.ok(plan.text.length < 200, plan.text);
 	assert.match(plan.text, /T1 DONE @T1@r1/);
 	assert.match(fin.text, /final final1 PASS/);
 	assert.match(fin.text, /project COMPLETED/);
@@ -138,14 +144,15 @@ test("high-risk task gets an automatic independent verifier and waits for root f
 	]);
 	assert.equal(r.status, 0, r.stderr);
 	const [plan, fin] = results;
-	// Spec-derived probe design runs beside the implementation; the verifier continues that worker's session.
-	assert.match(plan.text, /H probe design queued d1 \(small-scout-1\)[\s\S]*H verify queued d3 \(small-scout-1\)/);
+	assert.doesNotMatch(plan.text, /probe design queued|verify queued|log:/);
+	const { workers } = JSON.parse(await readFile(join(w.dir, "usage.json"), "utf8"));
+	assert.equal(workers.find((a: any) => a.purpose === "verify").worker, workers.find((a: any) => a.purpose === "design").worker);
 	assert.match(plan.text, /awaiting root finalize \(high risk\)/);
 	assert.match(fin.text, /H DONE @H@r1/);
 	assert.match(fin.text, /project COMPLETED/);
 });
 
-test("consult delegate returns compact answers with a transcript pointer", { skip: !existsSync(PI) }, async () => {
+test("consult delegate returns compact answers with attempt ids", { skip: !existsSync(PI) }, async () => {
 	const w = await workspace();
 	await writeFile(join(w.dir, "worker.json"), JSON.stringify([{ text: 'use a trie\nCOMPLETION {"status":"success","summary":"trie"}' }]));
 	const { r, results } = await runRoot(w, [
@@ -158,7 +165,8 @@ test("consult delegate returns compact answers with a transcript pointer", { ski
 	]);
 	assert.equal(r.status, 0, r.stderr);
 	assert.match(results[0].text, /\[large\] missing required tools: bash.*small-scout/);
-	assert.match(results[0].text, /\[large-1 ok[\s\S]*use a trie[\s\S]*log: .*large-1-/);
+	assert.match(results[0].text, /\[large-1 ok d\d+\][\s\S]*use a trie/);
+	assert.doesNotMatch(results[0].text, /log:|\.jsonl/);
 	assert.match(results[0].text, /\[small-scout-1 ok/);
 	const saved = await readFile(join(w.dir, "usage.json"), "utf8");
 	assert.doesNotMatch(saved, /use a trie|best structure|find x|faux-script|credential/);
@@ -185,4 +193,31 @@ test("Pi plan preview cannot dispatch or persist an amendment on an active plan"
 	assert.match(results[1].text, /preview v2: \+B/);
 	assert.match(results[2].text, /plan v1/);
 	assert.match(results[3].text, /project COMPLETED/);
+});
+
+test("Pi redirects routine log reads and returns only changed tasks after resolve", { skip: !existsSync(PI) }, async () => {
+	const w = await workspace();
+	await writeFile(join(w.dir, "worker.json"), JSON.stringify([{ text: 'COMPLETION {"status":"success","summary":"checked"}' }]));
+	const { r, results } = await runRoot(w, [
+		{ tool: "plan", args: { tasks: [
+			{ id: "A", goal: "first", write: ["a"], criteria: [{ text: "check", check: "true" }] },
+			{ id: "B", goal: "second", write: ["b"], criteria: [{ text: "check", check: "true" }] },
+		] } },
+		{ tool: "resolve", args: { action: "reopen", task: "A", note: "repeat", wait: "all" } },
+		{ tool: "read", args: { path: "<worker-log>" } },
+		{ tool: "read", args: { path: "<worker-log>", limit: 1 } },
+		{ tool: "status", args: { id: "d1", detail: "full" } },
+		{ text: "done" },
+	]);
+	assert.equal(r.status, 0, r.stderr);
+	assert.match(results[1].text, /A DONE @A@r2/);
+	assert.doesNotMatch(results[1].text, /B DONE|queued|project OPEN|objective:/);
+	assert.match(results[2].text, /d\d+ implement.*checked[\s\S]*Worker transcript omitted/);
+	assert.doesNotMatch(results[2].text, /"type":"session"|toolsAdded/);
+	assert.match(results[3].text, /"type":"session"/);
+	assert.match(results[4].text, /\.jsonl/);
+	const { rootContext } = JSON.parse(await readFile(join(w.dir, "usage.json"), "utf8"));
+	assert.equal(rootContext.transcriptReads, 2);
+	assert.equal(rootContext.toolResultChars.resolve, results[1].text.length);
+	assert.ok(rootContext.cumulativeInput >= rootContext.peakInput);
 });

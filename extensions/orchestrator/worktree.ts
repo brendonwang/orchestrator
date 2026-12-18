@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { cp, mkdir } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
-import { capture, inScope } from "./manifest.ts";
+import { capture, generatedBytecode, inScope } from "./manifest.ts";
 
 // Git can emit raw non-UTF-8 bytes even with --binary when it classifies a
 // file as text. Keep patch transport byte-for-byte in both directions.
@@ -67,6 +67,7 @@ async function seedWorktree(root: string, dir: string, scopes: string[]): Promis
 	if (tracked.length) await gitBytes(dir, ["apply", "--binary", "--whitespace=nowarn", "-"], tracked);
 	const untracked = (await git(root, ["ls-files", "--others", "--exclude-standard", "-z", ...CONTENT])).split("\0").filter(Boolean);
 	for (const f of untracked) {
+		if (generatedBytecode(f)) continue;
 		await mkdir(dirname(join(dir, f)), { recursive: true });
 		await cp(join(root, f), join(dir, f), { verbatimSymlinks: true });
 	}
@@ -113,7 +114,9 @@ export interface MergeResult {
  */
 export async function mergeWorktree(root: string, wt: Worktree, scope: string[], ci = false, beforeApply?: () => void | Promise<void>): Promise<MergeResult> {
 	const patchGit = (args: string[]) => gitBytes(wt.dir, args, undefined, wt.patchEnv);
-	await patchGit(["add", "-A"]);
+	// Preserve tracked bytecode changes. stageScope adds explicit cache artifacts.
+	await patchGit(["add", "-u"]);
+	await patchGit(["add", "-A", "--", ".", ":(exclude,glob)**/__pycache__/*.pyc"]);
 	await stageScope(wt);
 	const names = (await patchGit(["diff", "--cached", "--no-renames", "--name-only", "-z", wt.base])).toString().split("\0").filter(Boolean);
 	const outOfScope = scope.length ? names.filter((p) => !inScope(p, scope, ci)) : [];

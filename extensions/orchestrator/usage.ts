@@ -13,6 +13,20 @@ function counts(u?: Usage) {
 }
 
 export class TrialUsage {
+	private rootEdits = 0;
+	private transcriptReads = 0;
+	private resultChars = { plan: 0, resolve: 0, status: 0, execute: 0, finalize: 0, delegate: 0, other: 0 };
+
+	/** Measure final Pi tool content only. Never export inputs, paths, or tool text. */
+	toolResult(name: string, chars: number, ok: boolean) {
+		const key = Object.hasOwn(this.resultChars, name) ? name as keyof typeof this.resultChars : "other";
+		this.resultChars[key] += chars;
+		if (ok && (name === "edit" || name === "write")) this.rootEdits++;
+	}
+
+	transcriptRead() {
+		this.transcriptReads++;
+	}
 	private start = Date.now();
 	private roots: (ReturnType<typeof counts> & {
 		id: string; role: string; model: string; effort: string; start: number; end: number; status: string;
@@ -48,11 +62,16 @@ export class TrialUsage {
 		const end = Date.now();
 		const workers = Object.values(d.attempts).map((a) => ({
 			id: a.id, worker: a.worker, role: a.role, purpose: a.purpose, status: a.status,
+			origin: a.origin, sessionMode: a.sessionMode, packetBytes: a.packet?.bytes,
+			evidenceCount: a.packet?.evidenceCount, consultationResult: a.packet?.result,
+			cacheHitRate: a.usage && a.usage.input + a.usage.cacheRead > 0
+				? a.usage.cacheRead / (a.usage.input + a.usage.cacheRead) : undefined,
 			model: a.model, effort: a.thinking, queued: Date.parse(a.queuedAt), start: a.startedAt ? Date.parse(a.startedAt) : null,
 			end: a.endedAt ? Date.parse(a.endedAt) : null, ...counts(a.usage),
 		}));
 		const started = workers.filter((a) => a.start !== null);
 		const billed = [...this.roots, ...started];
+		const inputs = this.roots.map((r) => r.input + r.cacheRead + r.cacheWrite);
 		let waitingMs = 0, until = 0;
 		for (const [from, to] of [...this.waits].sort((a, b) => a[0] - b[0])) {
 			waitingMs += Math.max(0, to - Math.max(from, until));
@@ -61,6 +80,11 @@ export class TrialUsage {
 		return {
 			version: 1, finalized, start: this.start, end, elapsedMs: end - this.start, waitingMs,
 			root: this.roots, workers,
+			rootContext: {
+				peakInput: inputs.reduce((n, v) => Math.max(n, v), 0),
+				cumulativeInput: inputs.reduce((n, v) => n + v, 0),
+				toolResultChars: { ...this.resultChars }, edits: this.rootEdits, transcriptReads: this.transcriptReads,
+			},
 			expectedWorkerIds: Array.from({ length: d.counters.d }, (_, i) => "d" + (i + 1)),
 			routes: this.routes, checkedConsults: this.checkedConsults,
 			workerMs: started.reduce((sum, a) => sum + ((a.end ?? end) - a.start!), 0),

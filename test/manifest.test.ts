@@ -109,3 +109,21 @@ test("scope normalization: relative, trailing slash, globs, symlink aliases, esc
 	if (caseInsensitive(dir)) assert.equal(normalizeScope(dir, "SRC/Lib"), "src/lib");
 	assert.ok(overlaps("src", "src/lib") && overlaps("", "x") && !overlaps("src", "srcx"));
 });
+
+test("generated Python bytecode is excluded unless tracked or deliberately scoped", async () => {
+	for (const git of [false, true]) {
+		const dir = await repo(git);
+		const file = "src/__pycache__/x.cpython-312.pyc";
+		await mkdir(join(dir, "src/__pycache__"), { recursive: true });
+		await writeFile(join(dir, file), "generated");
+		await writeFile(join(dir, "src/__pycache__/source.py"), "source");
+		for (const scope of [undefined, ["src"]]) {
+			assert.deepEqual((await capture(dir, scope, { git })).entries.map((e) => e.p), ["src/__pycache__/source.py"]);
+		}
+		assert.equal((await capture(dir, [file], { git })).entries.length, 1);
+		if (git) {
+			execFileSync("git", ["add", "-f", file], { cwd: dir });
+			assert.equal((await capture(dir, ["src"])).entries.length, 2);
+		}
+	}
+});
