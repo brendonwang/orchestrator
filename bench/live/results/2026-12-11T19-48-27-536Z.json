@@ -1,0 +1,838 @@
+{
+  "at": "2026-12-11T20:12:12.015Z",
+  "tiers": {
+    "_comment": "Recommended Codex tier -> model mapping. Effort 'none' maps to pi thinking 'off'.",
+    "root": {
+      "model": "openai-codex/gpt-6.1-terra",
+      "thinking": "medium"
+    },
+    "roles": {
+      "small": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "medium"
+      },
+      "small-ops": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "low"
+      },
+      "small-scout": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "high"
+      },
+      "light": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "off"
+      },
+      "medium": {
+        "model": "openai-codex/gpt-6.1-terra",
+        "thinking": "medium"
+      },
+      "large": {
+        "model": "openai-codex/gpt-6.2-sol",
+        "thinking": "high"
+      },
+      "xlarge": {
+        "model": "openai-codex/gpt-6.2-astra",
+        "thinking": "high"
+      }
+    }
+  },
+  "tasks": [
+    "multi-module-suite"
+  ],
+  "variants": [
+    "baseline",
+    "reviewed",
+    "unreviewed",
+    "orchestrated"
+  ],
+  "trials": 1,
+  "lambda": 0.05,
+  "results": [
+    {
+      "task": "multi-module-suite",
+      "variant": "baseline",
+      "trial": 1,
+      "pass": false,
+      "checkError": "15/16 criteria; failed: agent wrote tests",
+      "criteria": {
+        "passed": 15,
+        "total": 16,
+        "failed": [
+          "agent wrote tests"
+        ]
+      },
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 110363,
+      "root": {
+        "input": 12651,
+        "output": 5113,
+        "cacheRead": 82048,
+        "cacheWrite": 0,
+        "cost": 0.0423184,
+        "turns": 12,
+        "reasoning": 48,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [],
+      "total": {
+        "input": 12651,
+        "output": 5113,
+        "cacheRead": 82048,
+        "cacheWrite": 0,
+        "cost": 0.0423184,
+        "turns": 12,
+        "reasoning": 48
+      },
+      "finalText": "Implemented the five utility modules, barrel export, and CLI. Added module tests in `test/modules.test.mjs`.\n\nBoth `node --test` and `node test.mjs` pass.",
+      "workdir": "/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/orch-live-multi-module-suite-baseline-6CZWMI"
+    },
+    {
+      "task": "multi-module-suite",
+      "variant": "reviewed",
+      "trial": 1,
+      "pass": false,
+      "checkError": "15/16 criteria; failed: agent wrote tests",
+      "criteria": {
+        "passed": 15,
+        "total": 16,
+        "failed": [
+          "agent wrote tests"
+        ]
+      },
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 230007,
+      "root": {
+        "input": 14775,
+        "output": 5843,
+        "cacheRead": 109952,
+        "cacheWrite": 0,
+        "cost": 0.0494876,
+        "turns": 17,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [
+        {
+          "id": "reviewer",
+          "usage": {
+            "input": 14141,
+            "output": 3685,
+            "cacheRead": 44032,
+            "cacheWrite": 0,
+            "cost": 0.00369692,
+            "turns": 6,
+            "reasoning": 2868
+          },
+          "model": "gpt-6-luna"
+        }
+      ],
+      "total": {
+        "input": 28916,
+        "output": 9528,
+        "cacheRead": 153984,
+        "cacheWrite": 0,
+        "cost": 0.05318452,
+        "turns": 23
+      },
+      "finalText": "Fixed `semver.parse` to preserve components beyond `Number.MAX_SAFE_INTEGER` as `BigInt`, while retaining numbers for safe values.\n\nAdded regression tests for large components and CLI error and newline behavior. Both `node test.mjs` and `node --test` pass.",
+      "workdir": "/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/orch-live-multi-module-suite-reviewed-4cG4tF"
+    },
+    {
+      "task": "multi-module-suite",
+      "variant": "unreviewed",
+      "trial": 1,
+      "pass": true,
+      "criteria": {
+        "passed": 16,
+        "total": 16,
+        "failed": []
+      },
+      "delegation": {
+        "tasks": 6,
+        "done": 6,
+        "implement": 7,
+        "verify": 1,
+        "consult": 1,
+        "design": 0,
+        "roles": {
+          "light": 1,
+          "small": 7,
+          "small-scout": 1
+        },
+        "rework": 1,
+        "maxConcurrent": 4,
+        "outOfScope": 0,
+        "project": "COMPLETED",
+        "expectation": "met"
+      },
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 246358,
+      "root": {
+        "input": 5335,
+        "output": 786,
+        "cacheRead": 32640,
+        "cacheWrite": 0,
+        "cost": 0.010897,
+        "turns": 4,
+        "reasoning": 15,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [
+        {
+          "id": "light-1",
+          "usage": {
+            "input": 1993,
+            "output": 82,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cost": 0.0002403,
+            "turns": 2,
+            "reasoning": 0
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-1",
+          "usage": {
+            "input": 8570,
+            "output": 2164,
+            "cacheRead": 16000,
+            "cacheWrite": 0,
+            "cost": 0.002099,
+            "turns": 6,
+            "reasoning": 172
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-2",
+          "usage": {
+            "input": 6526,
+            "output": 2094,
+            "cacheRead": 18176,
+            "cacheWrite": 0,
+            "cost": 0.0018813599999999999,
+            "turns": 6,
+            "reasoning": 475
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-3",
+          "usage": {
+            "input": 8346,
+            "output": 1611,
+            "cacheRead": 19456,
+            "cacheWrite": 0,
+            "cost": 0.0018346600000000001,
+            "turns": 7,
+            "reasoning": 130
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-4",
+          "usage": {
+            "input": 8313,
+            "output": 2610,
+            "cacheRead": 34176,
+            "cacheWrite": 0,
+            "cost": 0.00247806,
+            "turns": 8,
+            "reasoning": 243
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-5",
+          "usage": {
+            "input": 11517,
+            "output": 2079,
+            "cacheRead": 36224,
+            "cacheWrite": 0,
+            "cost": 0.00255344,
+            "turns": 11,
+            "reasoning": 126
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-6",
+          "usage": {
+            "input": 19075,
+            "output": 2134,
+            "cacheRead": 55424,
+            "cacheWrite": 0,
+            "cost": 0.0035287400000000003,
+            "turns": 10,
+            "reasoning": 229
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-6",
+          "usage": {
+            "input": 3827,
+            "output": 744,
+            "cacheRead": 48896,
+            "cacheWrite": 0,
+            "cost": 0.0012436600000000002,
+            "turns": 5,
+            "reasoning": 56
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-1",
+          "usage": {
+            "input": 23310,
+            "output": 2760,
+            "cacheRead": 35072,
+            "cacheWrite": 0,
+            "cost": 0.00406172,
+            "turns": 9,
+            "reasoning": 1040
+          },
+          "model": "gpt-6-luna"
+        }
+      ],
+      "total": {
+        "input": 96812,
+        "output": 17064,
+        "cacheRead": 296064,
+        "cacheWrite": 0,
+        "cost": 0.030817940000000002,
+        "turns": 68
+      },
+      "finalText": "Implemented the five utility modules, `src/index.mjs`, and `bin/tool.mjs`, with regression tests in `test/`.\n\nBoth checks passed:\n- `node --test`\n- `node test.mjs`"
+    },
+    {
+      "task": "multi-module-suite",
+      "variant": "orchestrated",
+      "trial": 1,
+      "pass": false,
+      "checkError": "15/16 criteria; failed: cli",
+      "criteria": {
+        "passed": 15,
+        "total": 16,
+        "failed": [
+          "cli"
+        ]
+      },
+      "delegation": {
+        "tasks": 6,
+        "done": 1,
+        "implement": 21,
+        "verify": 4,
+        "consult": 5,
+        "design": 6,
+        "roles": {
+          "small-scout": 10,
+          "small": 21,
+          "large": 5
+        },
+        "rework": 15,
+        "maxConcurrent": 4,
+        "outOfScope": 0,
+        "project": "FAILED",
+        "expectation": "met"
+      },
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 828656,
+      "root": {
+        "input": 78943,
+        "output": 3798,
+        "cacheRead": 1297536,
+        "cacheWrite": 0,
+        "cost": 0.16280979999999998,
+        "turns": 23,
+        "reasoning": 208,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [
+        {
+          "id": "large-1",
+          "usage": {
+            "input": 53833,
+            "output": 1756,
+            "cacheRead": 14080,
+            "cacheWrite": 0,
+            "cost": 0.126634,
+            "turns": 5,
+            "reasoning": 498
+          },
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "id": "large-2",
+          "usage": {
+            "input": 32255,
+            "output": 1430,
+            "cacheRead": 35584,
+            "cacheWrite": 0,
+            "cost": 0.0823684,
+            "turns": 5,
+            "reasoning": 231
+          },
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "id": "large-3",
+          "usage": {
+            "input": 18170,
+            "output": 2043,
+            "cacheRead": 43264,
+            "cacheWrite": 0,
+            "cost": 0.061096399999999995,
+            "turns": 6,
+            "reasoning": 779
+          },
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "id": "large-4",
+          "usage": {
+            "input": 36020,
+            "output": 1928,
+            "cacheRead": 176640,
+            "cacheWrite": 0,
+            "cost": 0.10898399999999998,
+            "turns": 9,
+            "reasoning": 363
+          },
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "id": "large-5",
+          "usage": {
+            "input": 26037,
+            "output": 1792,
+            "cacheRead": 96000,
+            "cacheWrite": 0,
+            "cost": 0.079594,
+            "turns": 8,
+            "reasoning": 552
+          },
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "id": "small-1",
+          "usage": {
+            "input": 5305,
+            "output": 2521,
+            "cacheRead": 23936,
+            "cacheWrite": 0,
+            "cost": 0.00203036,
+            "turns": 7,
+            "reasoning": 325
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-1",
+          "usage": {
+            "input": 5243,
+            "output": 1816,
+            "cacheRead": 67200,
+            "cacheWrite": 0,
+            "cost": 0.0021043000000000004,
+            "turns": 8,
+            "reasoning": 879
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-1",
+          "usage": {
+            "input": 3641,
+            "output": 1829,
+            "cacheRead": 47616,
+            "cacheWrite": 0,
+            "cost": 0.0017547599999999997,
+            "turns": 4,
+            "reasoning": 110
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-1",
+          "usage": {
+            "input": 953,
+            "output": 309,
+            "cacheRead": 26880,
+            "cacheWrite": 0,
+            "cost": 0.0005185999999999999,
+            "turns": 2,
+            "reasoning": 137
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-2",
+          "usage": {
+            "input": 7309,
+            "output": 2256,
+            "cacheRead": 29184,
+            "cacheWrite": 0,
+            "cost": 0.00215074,
+            "turns": 8,
+            "reasoning": 423
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-2",
+          "usage": {
+            "input": 3089,
+            "output": 1223,
+            "cacheRead": 41728,
+            "cacheWrite": 0,
+            "cost": 0.00133768,
+            "turns": 6,
+            "reasoning": 202
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-2",
+          "usage": {
+            "input": 19361,
+            "output": 3629,
+            "cacheRead": 80512,
+            "cacheWrite": 0,
+            "cost": 0.00455572,
+            "turns": 8,
+            "reasoning": 586
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-2",
+          "usage": {
+            "input": 3950,
+            "output": 1027,
+            "cacheRead": 57472,
+            "cacheWrite": 0,
+            "cost": 0.00148322,
+            "turns": 4,
+            "reasoning": 280
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-3",
+          "usage": {
+            "input": 4279,
+            "output": 1406,
+            "cacheRead": 18432,
+            "cacheWrite": 0,
+            "cost": 0.0013152200000000002,
+            "turns": 6,
+            "reasoning": 0
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-3",
+          "usage": {
+            "input": 9984,
+            "output": 1345,
+            "cacheRead": 47744,
+            "cacheWrite": 0,
+            "cost": 0.0021483400000000008,
+            "turns": 8,
+            "reasoning": 652
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-3",
+          "usage": {
+            "input": 3977,
+            "output": 749,
+            "cacheRead": 34816,
+            "cacheWrite": 0,
+            "cost": 0.0011203600000000001,
+            "turns": 4,
+            "reasoning": 41
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-3",
+          "usage": {
+            "input": 6266,
+            "output": 289,
+            "cacheRead": 38912,
+            "cacheWrite": 0,
+            "cost": 0.0011602200000000002,
+            "turns": 4,
+            "reasoning": 56
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-4",
+          "usage": {
+            "input": 6699,
+            "output": 2819,
+            "cacheRead": 39040,
+            "cacheWrite": 0,
+            "cost": 0.0024698,
+            "turns": 10,
+            "reasoning": 313
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-4",
+          "usage": {
+            "input": 4007,
+            "output": 1480,
+            "cacheRead": 42368,
+            "cacheWrite": 0,
+            "cost": 0.0015643799999999998,
+            "turns": 5,
+            "reasoning": 821
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-4",
+          "usage": {
+            "input": 3239,
+            "output": 1534,
+            "cacheRead": 45696,
+            "cacheWrite": 0,
+            "cost": 0.00154786,
+            "turns": 4,
+            "reasoning": 557
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-4",
+          "usage": {
+            "input": 3620,
+            "output": 1462,
+            "cacheRead": 55680,
+            "cacheWrite": 0,
+            "cost": 0.0016498,
+            "turns": 4,
+            "reasoning": 750
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-5",
+          "usage": {
+            "input": 10532,
+            "output": 1973,
+            "cacheRead": 21504,
+            "cacheWrite": 0,
+            "cost": 0.00225474,
+            "turns": 8,
+            "reasoning": 161
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-5",
+          "usage": {
+            "input": 4340,
+            "output": 1217,
+            "cacheRead": 34816,
+            "cacheWrite": 0,
+            "cost": 0.0013906600000000002,
+            "turns": 5,
+            "reasoning": 752
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-5",
+          "usage": {
+            "input": 5335,
+            "output": 1792,
+            "cacheRead": 74496,
+            "cacheWrite": 0,
+            "cost": 0.00217446,
+            "turns": 7,
+            "reasoning": 184
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-5",
+          "usage": {
+            "input": 2252,
+            "output": 612,
+            "cacheRead": 40192,
+            "cacheWrite": 0,
+            "cost": 0.0009331200000000002,
+            "turns": 3,
+            "reasoning": 90
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-6",
+          "usage": {
+            "input": 18335,
+            "output": 1813,
+            "cacheRead": 48512,
+            "cacheWrite": 0,
+            "cost": 0.00322512,
+            "turns": 9,
+            "reasoning": 134
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-1",
+          "usage": {
+            "input": 4466,
+            "output": 1930,
+            "cacheRead": 3584,
+            "cacheWrite": 0,
+            "cost": 0.00144744,
+            "turns": 3,
+            "reasoning": 357
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-2",
+          "usage": {
+            "input": 5796,
+            "output": 1515,
+            "cacheRead": 1792,
+            "cacheWrite": 0,
+            "cost": 0.0013550200000000002,
+            "turns": 3,
+            "reasoning": 536
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-2",
+          "usage": {
+            "input": 10452,
+            "output": 4586,
+            "cacheRead": 35200,
+            "cacheWrite": 0,
+            "cost": 0.0036902000000000003,
+            "turns": 5,
+            "reasoning": 2233
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-2",
+          "usage": {
+            "input": 9208,
+            "output": 4348,
+            "cacheRead": 96768,
+            "cacheWrite": 0,
+            "cost": 0.00406248,
+            "turns": 6,
+            "reasoning": 2454
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-2",
+          "usage": {
+            "input": 6624,
+            "output": 2359,
+            "cacheRead": 64896,
+            "cacheWrite": 0,
+            "cost": 0.00249086,
+            "turns": 3,
+            "reasoning": 1095
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-2",
+          "usage": {
+            "input": 9228,
+            "output": 4024,
+            "cacheRead": 117248,
+            "cacheWrite": 0,
+            "cost": 0.0041072800000000005,
+            "turns": 4,
+            "reasoning": 1881
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-3",
+          "usage": {
+            "input": 4023,
+            "output": 1790,
+            "cacheRead": 3584,
+            "cacheWrite": 0,
+            "cost": 0.00133314,
+            "turns": 3,
+            "reasoning": 541
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-4",
+          "usage": {
+            "input": 6024,
+            "output": 1809,
+            "cacheRead": 1664,
+            "cacheWrite": 0,
+            "cost": 0.0015235400000000003,
+            "turns": 3,
+            "reasoning": 484
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-5",
+          "usage": {
+            "input": 4071,
+            "output": 2340,
+            "cacheRead": 6784,
+            "cacheWrite": 0,
+            "cost": 0.0016449400000000001,
+            "turns": 4,
+            "reasoning": 971
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-scout-6",
+          "usage": {
+            "input": 5979,
+            "output": 3701,
+            "cacheRead": 5120,
+            "cacheWrite": 0,
+            "cost": 0.0024996,
+            "turns": 4,
+            "reasoning": 973
+          },
+          "model": "gpt-6-luna"
+        }
+      ],
+      "total": {
+        "input": 442845,
+        "output": 74250,
+        "cacheRead": 2916480,
+        "cacheWrite": 0,
+        "cost": 0.6845305599999999,
+        "turns": 218
+      },
+      "finalText": "Those are stale orchestration notifications. The project was subsequently closed as **FAILED** because the generated probes conflict with `SPEC.md`; it was not possible to accept those tasks through the orchestrator.\n\nThe implementation remains in the workspace. Both checks were run independently and passed: `node --test` (27 tests) and `node test.mjs` (smoke test).",
+      "workdir": "/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/orch-live-multi-module-suite-orchestrated-krB0Zp"
+    }
+  ]
+}

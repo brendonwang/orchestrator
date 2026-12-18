@@ -1,0 +1,1 @@
+{ "title": "Six independent seeded bugs behind a noisy test run (14 hidden criteria)", "category": "triage", "suites": ["delegation"], "expect": { "min": 2 }, "timeoutMin": 30 }

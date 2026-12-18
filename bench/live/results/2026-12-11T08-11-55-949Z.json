@@ -1,0 +1,102 @@
+{
+  "at": "2026-12-11T08:12:48.703Z",
+  "tiers": {
+    "_comment": "Recommended Codex tier -> model mapping. Effort 'none' maps to pi thinking 'off'.",
+    "root": {
+      "model": "openai-codex/gpt-6.1-terra",
+      "thinking": "medium"
+    },
+    "roles": {
+      "small": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "medium"
+      },
+      "small-ops": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "low"
+      },
+      "small-scout": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "high"
+      },
+      "light": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "off"
+      },
+      "medium": {
+        "model": "openai-codex/gpt-6.1-terra",
+        "thinking": "medium"
+      },
+      "large": {
+        "model": "openai-codex/gpt-6.2-sol",
+        "thinking": "high"
+      },
+      "xlarge": {
+        "model": "openai-codex/gpt-6.2-astra",
+        "thinking": "high"
+      }
+    }
+  },
+  "tasks": [
+    "parallel-features"
+  ],
+  "variants": [
+    "orchestrated"
+  ],
+  "trials": 1,
+  "results": [
+    {
+      "task": "parallel-features",
+      "variant": "orchestrated",
+      "trial": 1,
+      "pass": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 52618,
+      "root": {
+        "input": 2663,
+        "output": 420,
+        "cacheRead": 31616,
+        "cacheWrite": 0,
+        "cost": 0.0063438,
+        "turns": 5,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [
+        {
+          "id": "small-1",
+          "usage": {
+            "input": 5716,
+            "output": 706,
+            "cacheRead": 10112,
+            "cacheWrite": 0,
+            "cost": 0.0010257200000000001,
+            "turns": 6
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-2",
+          "usage": {
+            "input": 7980,
+            "output": 1400,
+            "cacheRead": 11904,
+            "cacheWrite": 0,
+            "cost": 0.0016170400000000004,
+            "turns": 7
+          },
+          "model": "gpt-6-luna"
+        }
+      ],
+      "total": {
+        "input": 16359,
+        "output": 2526,
+        "cacheRead": 53632,
+        "cacheWrite": 0,
+        "cost": 0.008986560000000001,
+        "turns": 18
+      },
+      "finalText": "Implemented `src/slugify.mjs` and `src/duration.mjs`, with focused tests for both.\n\nVerification: `node --test` passed."
+    }
+  ]
+}

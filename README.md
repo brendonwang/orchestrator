@@ -1,476 +1,282 @@
 # Orchestrator
 
-**Intelligent, cost-aware multi-agent orchestration for Codex and Claude Code.**
+**Small-first, evidence-based multi-agent orchestration for [pi](https://github.com/earendil-works/pi).**
 
-Orchestrator turns a single coding-agent session into a coordinated team of specialized agents. A root supervisor decomposes substantial work, delegates implementation and research to economical workers, escalates difficult reasoning only when it is useful, and verifies results against explicit acceptance criteria.
+Orchestrator extends a pi session with isolated role workers and a durable task ledger. The current session remains the coordinator: it plans the work, assigns tasks, integrates changes, and accepts results against explicit criteria.
 
-The goal is not to maximize the number of agents. It is to complete the user's task correctly while minimizing the total cost of execution, coordination, rework, and elapsed time.
+The goal is to complete the requested work correctly while accounting for delegation, context, rework, and elapsed time. A straightforward edit or predictable command usually stays with the root session.
 
-Orchestrator runs natively inside your existing agent harness. It is an instruction-driven skill with native agent definitions, not a separate API client, server, or runtime.
-
-**Current published release:** [v1.0.3](https://github.com/brendonwang/orchestrator/releases/tag/v1.0.3) · [All releases](https://github.com/brendonwang/orchestrator/releases) · [Changelog](CHANGELOG.md)
+**Development version:** `1.1.0-pi.0` (preview). The repository's v1.0.x releases are the earlier skill-only line; see [release history](#release-history).
 
 ## Contents
 
-- [Why Orchestrator?](#why-orchestrator)
+- [Why Orchestrator](#why-orchestrator)
 - [Quick start](#quick-start)
-- [Architecture](#architecture)
-- [How orchestration works](#how-orchestration-works)
-- [Cost and scheduling](#cost-and-scheduling)
-- [Dependencies and coordination](#dependencies-and-coordination)
-- [Verification and acceptance](#verification-and-acceptance)
-- [Context management](#context-management)
-- [Escalation and recovery](#escalation-and-recovery)
-- [Example workflows](#example-workflows)
+- [How it works](#how-it-works)
+- [Roles](#roles)
+- [Task ledger](#task-ledger)
 - [Configuration](#configuration)
-- [Evaluation and benchmarking](#evaluation-and-benchmarking)
-- [Compatibility and limitations](#compatibility-and-limitations)
-- [Troubleshooting](#troubleshooting)
-- [Repository structure and documentation](#repository-structure-and-documentation)
-- [Release history and roadmap](#release-history-and-roadmap)
+- [Development and benchmarks](#development-and-benchmarks)
+- [Compatibility and limits](#compatibility-and-limits)
+- [Documentation](#documentation)
+- [Release history](#release-history)
 
 ## Why Orchestrator?
 
-A strong single agent is capable of solving many tasks, but substantial projects often mix very different types of work: architecture, implementation, repository exploration, debugging, testing, integration, and repetitive tool operations. Using the same expensive reasoning tier for every step can be inefficient. Conversely, indiscriminately spawning cheaper agents can introduce coordination overhead, duplicate context, inconsistent interfaces, and expensive rework.
+Orchestrator adds a small set of coordinated capabilities to pi:
 
-Orchestrator addresses this trade-off through:
-
-| Capability | Approach |
+| Capability | What it does |
 | --- | --- |
-| Economical routing | Assign work to the least costly adequate reasoning and execution tier; escalate when evidence warrants it. |
-| Adaptive task decomposition | Split independent deliverables only when the expected benefit outweighs handoffs and integration costs. |
-| Parallel execution | Run independent, ready tasks concurrently when useful and supported by the host. |
-| Dependency-aware coordination | Track both whole-task dependencies and specific accepted versions of shared artifacts. |
-| Test-first development | Define observable acceptance criteria before implementation and assign independent test roles when risk warrants them. |
-| Evidence-based completion | Distinguish worker submission from verified, accepted completion. |
-| Selective context | Keep the root focused on decisions and blockers; pass scoped assignments and load relevant policies on demand. |
-| Operational delegation | Move noisy, iterative tool workflows to capable lower-cost workers without spawning an agent for every action. |
+| Role-based delegation | Runs bounded assignments in isolated pi worker processes with role-specific prompts and tool access. |
+| Automatic execution | One `plan` call dispatches, checks, verifies, reworks and accepts; the root is woken only for decisions. |
+| Task tracking | Records tasks, attempts, immutable revisions, evidence provenance, locks and dependencies in a versioned, crash-consistent ledger. |
+| Evidence-based acceptance | Runs declared checks itself and binds every result to an exact revision; a task is accepted only with valid passing evidence for every criterion and no unresolved failure. |
+| Independent verification | Supports read-only verification roles and requires non-implementor evidence for high-risk tasks. |
+| Selective context | Keeps full worker transcripts in local run records and returns a compact result to the root. |
 
-These are operating policies, not guarantees of savings or correctness. Their effectiveness depends on the host, models, task, and actual execution.
-
-### When to use it
-
-Orchestrator is designed for substantial software development, nontrivial debugging, research, machine learning experiments, and projects with independently testable components. It is especially useful when execution and high-level reasoning can be separated, or when an independent check materially improves confidence.
-
-A straightforward edit, short question, single predictable command, or small self-contained task usually does not justify a multi-agent workflow. Orchestrator explicitly accounts for delegation overhead and allows bounded direct execution.
+These mechanisms support the workflow; they do not guarantee correctness, faster completion, or lower cost. Results depend on the task, models, tools, and checks actually run.
 
 ## Quick start
 
-### 1. Prerequisites
+### Requirements
 
-- An authenticated installation of **Codex** or **Claude Code** with native skills and subagent support.
-- A trusted project directory and the permissions needed for your task.
-- Access to the configured models and reasoning effort settings, or suitable authorized alternatives.
+- [pi](https://github.com/earendil-works/pi), installed and authenticated.
+- Node.js 22.6 or newer for the package runtime.
+- A project directory and the permissions required for the work.
 
-No separate Orchestrator runtime, API key, package manager, MCP server, or database is required. The host supplies the actual model execution and tools.
+### Install
 
-### 2. Install
-
-Download and extract [orchestrator-v1.0.3.zip](https://github.com/brendonwang/orchestrator/releases/download/v1.0.3/orchestrator-v1.0.3.zip) into a temporary directory, or obtain the corresponding tagged source:
+Install the package for your user:
 
 ```sh
-git clone --branch v1.0.3 https://github.com/brendonwang/orchestrator.git orchestrator-install
+pi install git:github.com/brendonwang/orchestrator
 ```
 
-Copy the appropriate skill and native agent definitions into your **target project**. The source tree and dual-host archive already contain these layouts:
+To install from a local checkout, use `pi install /path/to/orchestrator`. Add `-l` to keep that installation local to the current project.
 
-| Host | Skill destination | Native agent definitions |
-| --- | --- | --- |
-| Codex | `.agents/skills/orchestrator/` | `.codex/agents/*.toml` |
-| Claude Code | `.claude/skills/orchestrator/` | `.claude/agents/*.md` |
-
-Merge the relevant directories rather than replacing an entire existing `.agents`, `.codex`, or `.claude` directory. Review naming conflicts and back up any existing Orchestrator definitions first. Install only the host you intend to use.
-
-For a personal installation, the corresponding directories can instead be placed under your home directory (for example, `~/.agents/skills/orchestrator/` and `~/.codex/agents/` for Codex). Avoid duplicate definitions at personal and project scope.
-
-**Installing only the skill is not sufficient to register its custom native agents.** Copy the complete skill and the agent definitions, then restart the host if they are not discovered.
-
-Detailed instructions: [Codex setup](.agents/skills/orchestrator/references/codex-setup.md) · [Claude Code setup](.claude/skills/orchestrator/references/claude-setup.md)
-
-### 3. Start Orchestrator
-
-From the target project's directory, start the selected host.
-
-#### Codex
-
-```sh
-codex -m gpt-6.1-terra -c 'model_reasoning_effort="medium"'
-```
-
-Then submit:
+Start pi in the project where you want to use Orchestrator, then enter:
 
 ```text
-$orchestrator Implement the requested feature, using independent
-verification where required. Preserve existing behavior and report
-the actual test results.
+/orchestrate <your goal>
 ```
 
-#### Claude Code
-
-```sh
-claude --model sonnet --effort medium
-```
-
-Then submit:
+For example:
 
 ```text
-/orchestrator Implement the requested feature, using independent
-verification where required. Preserve existing behavior and report
-the actual test results.
+/orchestrate Find and fix the cause of the failing login test. Preserve existing behavior and report the checks you actually ran.
 ```
 
-The root session acts as Terra. **Do not start a second Terra coordinator** or launch Claude Code with `--agent terra`; that native agent is a bounded technical consultant.
+The extension also provides `/ledger` to inspect the current session's task ledger and `/roles` to see the roles and their resolved models, thinking settings, and tools.
 
-The configured model names are release defaults, not an entitlement or a requirement to purchase access. If a model or effort is unavailable, select an authorized alternative and disclose the substitution.
+### Check the installation
 
-### 4. Smoke-test the installation
+Run `/roles` and confirm the bundled roles appear. Then try `/orchestrate` with a small, read-only discovery request before using the package on important work. Check the worker activity and repository state directly; a worker's claim that a command ran is not itself verification evidence.
 
-Before using Orchestrator on an important project, verify that the skill and custom native agents are actually discovered.
+## How it works
 
-For example, ask it to use one read-only Luna Scout to locate the project's test command and return its source path without modifying files. Inspect the host's native agent activity and check the repository state. Then try two independent changes with a real integration test in a disposable fixture.
+The root session plans; the runtime executes. Model-facing tools:
 
-A model's claim that it spawned an agent or passed a test is not equivalent to an observed native invocation or test result. See the host-specific setup references for the complete smoke checks.
-
-## Architecture
-
-Orchestrator separates decision authority from execution. The root session (Terra) owns the overall plan, shared contracts, resource assignments, and final acceptance. Specialized agents work on bounded responsibilities.
-
-```mermaid
-flowchart TD
-    U["User goal and constraints"] --> T["Terra · root supervisor"]
-    T --> LL["Luna Light · route classification"]
-    T --> LO["Luna Ops · operational execution"]
-    T --> L1["Luna · implementation and tests"]
-    T --> L2["Luna · parallel or independent verification"]
-    T --> LS["Luna Scout · evidence gathering"]
-    T --> S["Sol · difficult reasoning"]
-    S -. "Exceptional consultation" .-> A["Astra · hardest reasoning"]
-    S -. "Scoped evidence request" .-> LS
-    L1 --> E["Submitted artifacts and evidence"]
-    L2 --> E
-    LO --> E
-    E --> V["Terra · evidence review and acceptance"]
-    V --> R["Accepted result or targeted rework"]
-```
-
-The diagram represents logical responsibilities and permitted routes, not a fixed sequence or a requirement to spawn every role. The host's actual nesting and messaging capabilities determine whether requests go directly or are relayed through Terra.
-
-### Agent roles
-
-| Role | Responsibility |
+| Tool | Responsibility |
 | --- | --- |
-| **Terra** | Root supervisor. Owns planning, task boundaries, shared architecture decisions, dependencies, escalation, integration, and acceptance. |
-| **Luna** | General execution worker. Implements scoped tasks, writes tests, diagnoses routine bugs, runs experiments, and integrates changes. Multiple instances can work concurrently. |
-| **Luna Light** | Cheap classifier for genuinely ambiguous routing decisions. Does not implement, investigate with tools, or recursively delegate. |
-| **Luna Ops** | Tool-capable operational worker for cohesive, low-reasoning workflows such as repetitive commands, setup, browser interactions, and noisy observations when the tools are available. |
-| **Luna Scout** | Read-only investigator. Locates relevant files, documents, facts, and evidence without modifying project state. |
-| **Sol** | Advanced reasoning advisor. Handles difficult algorithms, architecture trade-offs, methodology, and unresolved technical questions. Returns actionable decisions and validation plans. |
-| **Astra** | Exceptional reasoning consultant, normally requested through Sol when lower tiers are insufficient and existing authorization permits it. |
+| `plan` | Submit or amend a structured plan in one transaction (all validation errors are returned together), then execute it and wait. `run: "no"` validates a copy without saving changes, calling a routing model, or dispatching work. Submit the plan again to execute it. |
+| `execute` | Start or continue automatic execution, optionally for some tasks and their prerequisites. `wait`: `all` (default), `any`, `none` (notified later). |
+| `status` | Compact project state, or inspect one record: task, attempt (`d3`), revision (`T1@r2`), evidence (`T1.e4`), execution (`x2`); compare two revisions. |
+| `resolve` | Root decisions on exceptions: `retry` (with guidance, a fresh worker, or `role: "large"` to have a strong reasoner advise the implementer), `reopen`, `recheck`, `evidence`, `dismiss`, `publish`, `rollback`, `block`/`unblock`, `priority`, `accept`. |
+| `finalize` | Accept every task whose gaps are closed, run the plan's final integration checks on the whole workspace, and close the project. |
+| `cancel` | Atomically cancel tasks and their queued or running attempts. |
+| `delegate` | Ad-hoc questions to role workers (discovery, design consult, hard reasoning; no ledger effect), or, with `write` and an optional `check`, one bounded assignment to one worker. |
+| `consultations` | Collect pending consultation IDs with `action: "all"` or `"first"`, or use `"cancel"` after validation. |
+| `route` | Routing advice when the route is not obvious: `direct`, `single`, `consult` or `orchestrate`, from the cost model below. |
 
-A native Terra consultant definition is also supplied, but it is not another supervisor. Workers do not recursively run the root orchestration workflow.
+After `plan`, the runtime performs every deterministic step without another root inference turn:
 
-## How orchestration works
+1. A task whose hard dependencies are satisfied becomes READY and is queued with an assignment generated from its record (goal, brief, write scope, pinned inputs, criteria).
+2. Queued attempts start by priority (required work, user priority, critical path, then age) when a global, provider, model or role slot is free and every write lock can be acquired atomically. Queue wait and run time are recorded separately.
+3. On completion the runtime records the worker's structured `COMPLETION` line, the commands it actually ran, the files it changed (and any change outside its scope), and creates an immutable revision of the task's outputs.
+4. It runs each criterion's `check` command itself; the result is machine-observed evidence bound to that revision. Model-judged criteria are assessed by the implementor (routine) or by a non-author verifier (substantial and high risk). A verifier does one complete review per round and reports every defect, grouped by root cause, which goes back to the implementor as one consolidated rework brief. The same verifier session re-checks later revisions, briefed with its earlier findings and the files changed since. Behavior criteria are judged by demonstrated behavior. Missing tests are advisory `coverage:` notes, and criteria with `kind: "coverage"` are self-assessed below high risk.
+5. Failures are reworked automatically (default 2 times, reusing the worker's context and including the failure output). Rate limits and provider errors back off and retry without using that budget.
+6. A task with no remaining gaps is accepted automatically (routine and substantial by default). Accepting it immediately unlocks its dependents, so a consumer can start while unrelated work is still running.
+7. The root is woken only for decisions: exhausted retries, escalations, high-risk acceptance, contradictions, drift, budget holds, or the end of the run.
 
-1. **Define the outcome.** Establish requirements, constraints, observable acceptance criteria, and applicable risk.
-2. **Choose an execution plan.** Identify distinct deliverables, dependencies, work scopes, and the necessary verification. Scout important unknowns only when useful.
-3. **Dispatch ready work.** Give each worker a compact assignment with its objective, inputs, contract, write scope, acceptance criteria, and escalation conditions.
-4. **Execute concurrently where beneficial.** Workers implement, investigate, test, and publish usable scoped outputs. Terra advances other work rather than waiting on unrelated tasks.
-5. **Resolve blockers.** Attempt bounded recovery or obtain precisely scoped higher-tier reasoning. Keep unaffected work moving.
-6. **Submit and verify.** Bind test results and observations to the actual candidate and required acceptance criteria. Run independent checks where needed.
-7. **Accept and integrate.** Terra accepts only work with sufficient current evidence, reconciles integration and remaining requirements, closes unused workers, and reports the result and limitations.
+### Economic routing
 
-The root maintains responsibility for the whole project even when execution is distributed.
+Orchestrator delegates only when delegation is expected to pay. It estimates `J = C_planning + C_execution + C_verification + C_recovery + lambda*T` for each strategy:
 
-## Cost and scheduling
+- Doing the work directly costs the root's serial turns, plus the context those turns leave behind for every later turn.
+- Delegating costs worker startup and turns along the parallel critical path, the runtime's checks, verifiers where risk requires them, expected rework and root take-over, root wake-ups, and finalize.
+- Defects that could escape model-judged acceptance are priced in through `defectCost`.
 
-Orchestrator's policy objective is to minimize the expected value of:
+Estimates carry uncertainty and come from empirical profiles. These hold, per worker model and effort, seconds and cost per turn, startup time, first-attempt and rework success rates, and an actual-to-estimated calibration factor. Profiles of the root's own turns are kept as well. Priors are used until data exists.
 
-$$
-J = \mathbb{E}[C + \lambda T]
-$$
+- **Plan gate.** The first `plan` of a project is checked before anything is written. If doing the work directly is cheaper, the plan is refused with the estimate, unless the root overrides with `route: { strategy: "orchestrate", reason }`. The planning turn already spent is not counted (it is a sunk cost).
+  - A difference under 10% of the direct cost counts as negligible.
+  - When the estimate is uncertain, the `light` classifier is consulted, but only if the expected value of its answer exceeds the cost of asking it.
+  - The plan output also suggests granularity changes: merge a small dependent pair, bundle tiny tasks, split a large multi-scope task when slots are free, or flag a chain with no parallelism.
+- **Worker choice.** Among `implementers` × `efforts`, the runtime picks the cheapest configuration whose success probability meets the adequacy bar for the task's risk. Thinking effort is chosen separately from the model.
+- **Retries.** After a failure, the runtime compares the forward-looking expected cost of retrying, of a stronger configuration, and of the root taking over. Spent cost never counts. When a retry has negative expected value, the task goes to the root with the reason.
+- **Budgets.** Cost, token and time budgets are optional. The scheduler reserves estimated cost and tokens for running attempts before starting concurrent work. It also holds optional attempts to protect remaining required work and final checks. These are estimates. One required attempt can start alone while actual usage is below budget, and its actual usage can exceed the limit. Unfinished hard and staged prerequisites of required tasks get the same budget priority, even when listed as optional. Root charges and reported worker usage persist across restarts, including usage returned after cancellation. When a budget is reached, new attempts are held and the root receives the unfinished required work with its estimated remaining cost. `finalize` with `outcome: "FAILED"` then reports incomplete work explicitly.
+- **Records.** Every routing decision and the project's estimated-versus-actual outcome are appended to `routes.jsonl` next to the profiles, for later evaluation.
 
-where:
+By default, direct work creates no ledger. Set `budget.mode` to `"api-equivalent"` to persist and count all coordinator turns, even before the first plan. For example, `"budget": {"mode":"api-equivalent","cost":0.30}` counts $0.0548 of ordinary usage and $0.2756 of subscription usage as $0.3304. A positive cost limit holds new work when pricing is unknown. Configure `pricing` before the run when catalog rates are missing. Cash spend and subscription usage remain separate in reports. The default cost mode is `"cash"`. Reservations are estimates, and in-flight calls can exceed either limit.
 
-- \(C\) is total execution cost, including inference, compute, storage, external tools, handoffs, context overhead, and rework;
-- \(T\) is elapsed project time in minutes;
-- \(\lambda\) is the user's value of reducing elapsed time, expressed in cost units per minute.
+### Consultation routing and results
 
-The optimization is **subject to required acceptance criteria, user constraints, permissions, and native capability limits**. Required tests or quality cannot be traded away for a cheaper result.
+`delegate` compares direct work, one worker and the requested batch. Use `size` for the work estimate and `coupling: "high"` for overlapping investigations. A shared input path or identical question also signals overlap. The coordinator sees the selected route, estimated cost and time, and the deferred dispatch numbers. Give `distinct` a short explanation of independent scopes to preserve parallelism, or set `independentReview: true` for user-requested reviews. Each dispatch can declare `requiredTools` such as `["bash"]`. The runtime checks the role and model before allocating a worker.
 
-The provisional default is `lambda=0.05` (USD per minute when meaningful monetary estimates exist). Specify `lambda=0` for a cost-first policy, or another value to express a stronger or weaker time preference. If reliable prices are unavailable, the comparison remains qualitative rather than inventing a cost measurement.
+The default wait is `"all"`. For consultations only, `wait: "first"` returns one result and stable outstanding attempt IDs. For example, `consultations({"ids":["d2","d3"],"action":"all"})` collects both remaining results. Collection is once per result within the active session. Use `"cancel"` only after validating the answer you kept. This tool cannot cancel planned verification. Cancelled workers still contribute reported usage.
 
-### Task decomposition
+The Codex preset keeps Sol at high effort. The experimental `"solEffort":"medium-first"` applies to a high-effort Sol consultation with an explicit `candidateCheck`. This authorized shell command receives the compact candidate on standard input. Use a validator that treats the candidate as data. Exit zero accepts it. On failure the same worker gets one high-effort correction with the candidate, command and observed failure. The runtime checks again and reports the combined API-equivalent cost and elapsed time. Normal checks, permissions, budgets and verification still apply.
 
-Parallelism is a means, not an objective. Terra compares the expected marginal cost and latency of a split against a cohesive implementation, including the cost of planning, duplication, communication, conflicts, integration, verification, and recovery.
+Set `ORCHESTRATOR_USAGE_FILE` to a writable file outside the workspace for a trial. The runtime atomically replaces the JSON snapshot as work progresses and finalizes it on shutdown. It records token counts, model, effort, tool error counts, timestamps, estimates, elapsed and summed worker milliseconds, and both billing measures. Waiting time uses the union of synchronous orchestration waits. A partial snapshot or unpriced turn leaves accounting incomplete. Raw prompts, tool inputs, command output and credentials stay out of this export.
 
-Bundle small or tightly coupled changes. Split work when independent execution, earlier artifact availability, or lower-cost specialization offers a material improvement. Do not create extra tasks merely to fill available worker slots.
+State is stored under `.pi/orchestrator/<pi-session-id>/`: `ledger.json` (schema v2), a structured `journal.jsonl`, worker transcripts (`runs/`), check output (`checks/`) and worker sessions. Full logs stay on disk and are returned by pointer. In a monorepo, session state is relative to the directory where Pi started. Snapshots and Git worktree seeds exclude `.pi/orchestrator/` at any depth.
 
-### Ready work and resource allocation
+## Roles
 
-Priority is guided by the critical path, tasks that unlock dependent work, required implementation and verification, and justified optional work. Reuse a relevant worker's context when it helps; use fresh workers when independence or a new perspective matters.
+The root session is the coordinator. Bundled worker roles are:
 
-For repeated or observation-heavy operations, account for the effect of large tool results on future root turns. Prefer one bounded Luna Ops assignment over repeated Terra interactions or per-action spawning. A single compact, predictable command can remain a direct action.
-
-The v1.0.x scheduler is **model-guided**. There is no deterministic scheduling engine, automatic cost optimizer, or enforced task queue in this release.
-
-See [Scheduling policy](.agents/skills/orchestrator/references/scheduling.md).
-
-## Dependencies and coordination
-
-A large task may produce something useful before the entire task is finished. Orchestrator supports task-level dependencies and tracked, versioned artifact dependencies so consumers can use accepted intermediate outputs without artificially splitting every producer.
-
-| Dependency | Meaning |
+| Role | Use |
 | --- | --- |
-| Hard | The required task must be DONE, or the required artifact version must be accepted, accessible, and reconciled before the consumer starts or resumes. |
-| Soft | Work may proceed under explicitly declared assumptions or mocks; those assumptions must later be reconciled. |
-| Integration | Local execution may proceed, but final acceptance waits for the required integration evidence. |
+| `small` | General implementation, testing, integration, and bounded execution. The default implementer. |
+| `small-scout` | Read-only discovery and independent checks. The default verifier. |
+| `small-ops` | Bounded operational work and observation-heavy tool workflows. |
+| `light` | Classifies ambiguous routes; has no tools and does not investigate or solve tasks. |
+| `medium` | Bounded engineering, architecture, or contract consultation. |
+| `large` | Difficult technical reasoning and recovery consultation. |
+| `xlarge` | Exceptional reasoning or independent challenge, only when its model access is already authorized. |
 
-For example, a backend worker can publish an accepted API contract while continuing to implement the service. A frontend worker may then build against that exact contract version. Both still require the appropriate integration checks before the combined feature is accepted.
+Workers run without an extension and receive the tools listed in their role definition. Role prompts can be customized at user scope; project-provided role prompts are disabled by default.
 
-Terra owns the canonical project state and consequential shared contracts. Publication and dispatch are separate: even an authorized routine artifact publication must be reconciled for ownership, attempt, version, evidence, and consumer access before releasing a hard dependency.
+## Task ledger
 
-Consumers pin the artifact versions they use. When an artifact changes, only affected dependencies and evidence are invalidated; unrelated accepted outputs are preserved. A producer's later failure does not automatically invalidate every previously accepted artifact.
+The ledger enforces these invariants mechanically:
 
-Write scopes have one owner at a time. Independent tasks use disjoint resources or appropriate authorized worktrees; overlapping changes need explicit integration ownership. These policies do not create filesystem locks or independent sandbox ACLs.
+- **Derived state.** A task's state (`WAITING`, `READY`, `QUEUED`, `RUNNING`, `CHECKING`, `SUBMITTED`, `VERIFYING`, `BLOCKED`, `FAILED`, `DONE`, `CANCELLED`) is computed from its dependencies, attempts and revisions, never set by hand.
+- **Attempts.** Every execution is a recorded attempt with its own status (`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED`, `EXPIRED`, `SUPERSEDED`) and owning runtime. Late, repeated, foreign or stale completions have no effect. Attempts, not tasks, own locks, and a lock is released only by its own attempt.
+- **Revisions.** A candidate is an immutable revision whose identity hashes its output manifest (full sha256 of the task's write scope), its read inputs, its pinned dependency revisions, the contract version and the acceptance-spec version. Inputs are captured before implementation and checked at submission, acceptance and finalization. Files in both a read scope and an explicit write scope count as outputs. Changes to goals, briefs, risk, verifier, scopes, hard or staged dependencies, contract or criteria invalidate acceptance. Unreadable outputs block completion. If inputs drift during checks or after submission, the runtime allows two automatic restarts. Further drift blocks the task until root stabilizes the inputs and resumes it.
+- **Evidence.** Each result names a stable criterion id and version and the exact revision, and has provenance: a recorded command execution (observed), a registered dispatch by the claimed worker (assessment), or the root. An applicable FAIL blocks acceptance until it is superseded or explicitly dismissed with a reason; an independent PASS does not hide it. High-risk tasks require one successful independent review with an active PASS for every criterion, including criteria with commands. A blocked, incomplete or failed review cannot authorize acceptance. A verifier must return a single verdict per criterion. Duplicate verdicts and unresolved `defect:` notes without a matching failure trigger a fresh review. A recheck withdraws the previous check passes before running commands. Each stable result is recorded immediately, and an incomplete suite blocks acceptance. Reopen an accepted task before dismissing its supporting evidence.
+- **Dependencies.** Hard dependencies gate start. `T` requires acceptance. `T:path` requires a file or a nonempty directory captured in the accepted or early-published revision. A replacement, withdrawal or failing recheck invalidates the old publication. A successful recheck of the same revision preserves its consumers. Isolated workers receive pinned hard artifacts, including explicitly scoped ignored files. Soft dependencies only affect ordering. Staged dependencies (`after`) let a task be built against a specified interface before its producers are accepted. Its checks, verification and acceptance wait for them, and the unchanged candidate is then re-pinned to the accepted revisions. Reopening or changing a producer invalidates pinned consumers transitively (accepted ones reopen, running ones restart). A new revision with identical outputs is treated as compatible. Cycles introduced by a plan or amendment are rejected. At `finalize`, an accepted task whose files no longer match its accepted revision (for example after a root edit) loses that acceptance. The current files become a new candidate attributed to whoever changed them, and they are checked and verified again before the project can complete.
+- **Project.** `COMPLETED` requires every required task `DONE`, current supporting evidence and passing final checks. Reopening a task or running final verification again withdraws the prior completion. A failed rerun leaves the project open. Wait for queued and running attempts, including optional work, to settle or cancel them before finalizing. Cancelling a required task leaves its requirement open. To replace it, submit the replacement and `"retire": [{"task":"A","reason":"Replaced by B"}]` in the same plan. You can include `"remove":["A"]` to cancel it in that transaction. Update any dependencies pointing to A. `FAILED` and `CANCELLED` need a reason. Submit a new plan to reopen either outcome.
+- **Persistence.** The schema is versioned and v1 ledgers migrate automatically. State is validated on load, and corrupt state is quarantined. Journal entries are written before the atomic state rename and reconciled on load. A lockfile serializes transactions. A second runtime cannot take over the same session ledger while its local owner process is alive. Shutdown relinquishes ownership after draining workers. A new owner can recover interrupted work after the previous process exits.
 
-See [Coordination protocol](.agents/skills/orchestrator/references/protocol.md).
-
-## Verification and acceptance
-
-Orchestrator treats implementation, test design, actual verification, and acceptance as distinct responsibilities.
-
-### Risk-based test ownership
-
-| Work risk | Test design | Actual verification | Acceptance |
-| --- | --- | --- | --- |
-| Trivial / routine | Implementing Luna | Implementing Luna | Root Terra |
-| Substantial | Independent Luna | Integrator or designated Luna | Root Terra |
-| High-risk | Independent designer | Independent verifier relative to implementation | Root Terra |
-
-An eligible independent test designer can also perform verification; the policy does not require a third worker merely for separation's sake.
-
-Define acceptance before implementation, reproduce bugs first when feasible, and use meaningful checks rather than tests that simply mirror the implementation. Preserve protected tests, verify real runtime boundaries when required, and do not treat successful mocks or static inspection as evidence of an untested live integration.
-
-### Task lifecycle
-
-```mermaid
-stateDiagram-v2
-    [*] --> WAITING
-    WAITING --> READY: Required dependencies satisfied
-    READY --> RUNNING: Assigned
-    RUNNING --> SUBMITTED: Worker submits evidence
-    SUBMITTED --> VERIFYING: Additional checks needed
-    SUBMITTED --> DONE: Sufficient evidence accepted
-    VERIFYING --> DONE: Checks accepted
-    RUNNING --> BLOCKED: Dependency or access issue
-    BLOCKED --> READY: Blocker resolved
-    RUNNING --> FAILED: Attempt fails
-    FAILED --> READY: Authorized retry
-    VERIFYING --> READY: Rework required
-    DONE --> READY: Affected acceptance invalidated
-    DONE --> [*]
-```
-
-Illustrative lifecycle; cancellation, checkpoints, and additional transitions are covered in the protocol. A worker finishing its turn does not mean the task is DONE.
-
-Only root Terra can accept a task as DONE or reopen accepted work. Routine evidence should be reviewed, not automatically re-executed by Terra.
-
-### Evidence binding
-
-Acceptance evidence records the relevant criterion and its revision, the actual tested candidate, input or contract versions, method, environment and other material conditions, and observed result. Results may be PASS, FAIL, NOT_RUN, or PARTIAL.
-
-Changing the implementation can invalidate previous evidence even if the interface did not change. Reuse still-applicable results and rerun only affected checks; uncertain freshness prevents acceptance of the affected claim.
-
-The release includes an optional [JSON evidence schema](.agents/skills/orchestrator/assets/evidence.schema.json) for structured records. It does not automatically capture or enforce evidence.
-
-See [Verification policy](.agents/skills/orchestrator/references/verification.md).
-
-## Context management
-
-Orchestrator uses three logical context levels to reduce the amount of irrelevant history carried into decisions and worker assignments.
-
-| Level | Contents |
-| --- | --- |
-| L1 — active context | Current decisions, ready work, immediate blockers, and relevant facts. |
-| L2 — authoritative project state | Task records, accepted contracts, dependency versions, decisions, ownership, and evidence references. |
-| L3 — history and evidence | Detailed attempts, test outputs, logs, and other supporting artifacts retrieved when needed. |
-
-Workers receive compact assignments and pointers to relevant files or evidence, rather than a copy of the entire root conversation. Raw operational logs and screenshots stay with the worker or in accessible evidence artifacts unless needed for a decision.
-
-The skill uses progressive policy loading: core invariants always apply, conditional sections must be read before relevant actions, and supporting examples are optional. After context compaction, Terra reconstructs its active view from the authoritative state instead of treating conversation memory as the source of truth.
-
-These are logical context-management policies implemented through the host's existing capabilities and records. They do not modify the host's native context injection or caching, and there is no separate context service.
-
-## Escalation and recovery
-
-Orchestrator escalates the smallest unresolved problem rather than handing an entire failing task to a more expensive model.
-
-```text
-Original Luna -> Fresh Luna -> Terra -> Sol -> Astra (exceptional)
-                                    |
-                                    v
-                        Luna implements and verifies
-```
-
-By default, the original Luna tries up to two materially different recovery approaches. A fresh Luna investigates once if a new perspective is useful, followed by Terra's assessment and escalation to Sol for genuinely difficult reasoning. Astra is reserved for exceptional unresolved or high-impact questions through Sol.
-
-Clearly futile stages may be skipped. A novel algorithm or proof that controls a costly implementation path can go directly to Sol. Missing tools, data, credentials, hardware, permissions, or user approval are resource blockers, not reasons to upgrade reasoning models.
-
-Each escalation carries a compact record of the objective, constraints, verified evidence, attempted approaches, unresolved question, and decision authority. The resulting recommendation returns to the responsible execution worker for actual validation.
-
-See [Escalation policy](.agents/skills/orchestrator/references/escalation.md).
-
-## Example workflows
-
-### Full-stack feature
-
-```text
-$orchestrator Add user-selectable notification preferences to this
-application. Preserve existing preferences, update the API and UI,
-and verify persistence, validation, and the complete user flow.
-```
-
-A possible plan is to inspect the existing application, agree on a data and API contract, dispatch independent backend and frontend work, develop specification-derived tests, then run real integration checks. The plan may instead remain cohesive if splitting would create more overhead than value.
-
-### Difficult debugging
-
-```text
-$orchestrator Investigate the intermittent race condition in the
-job queue. Reproduce it, identify the underlying cause, implement
-a fix, and verify it with a regression test.
-```
-
-Luna handles the initial investigation and reproduction. If the cause remains unresolved, Terra may request a fresh investigation or a targeted Sol consultation. The fix requires actual regression evidence, not merely an explanation of the suspected cause.
-
-### Research or machine learning
-
-```text
-$orchestrator Compare these two modeling approaches on the same
-dataset and evaluation split. Record reproducible configurations,
-measure results against the specified metric, and explain limitations.
-```
-
-Luna can implement experiments and evaluate results while Terra coordinates shared data and methodology. Scout can locate relevant existing work, and Sol can resolve a genuinely difficult methodological decision. An experiment is reported as completed only when the required evidence exists.
-
-For Claude Code, replace `$orchestrator` with `/orchestrator` in the examples.
+Write scopes are enforced for the root (its `edit`/`write` calls inside a running worker's scope are blocked) and detected for workers (out-of-scope changes are flagged). For real isolation, set `isolate: true` on a task: it then runs in a private git worktree, and its changes merge back only if they stay in scope and apply cleanly. Conflicts are reworked against the current state. If the integrated outputs differ from the isolated worker’s snapshot, the runtime discards its self-assessment and evaluates the integrated files. Explicitly scoped Git-ignored files are seeded and included in the patch through a temporary index and object directory. Blocking a worker cancels its attempts. Once an isolated patch has claimed its integration locks, a block request reports that integration is already in progress.
 
 ## Configuration
 
-### Default model mapping
+The root session's current model is the default for workers. To run workers on OpenAI Codex models (pi's `openai-codex` provider), set `"preset": "codex"`. Each role then gets a model and thinking effort for its tier:
 
-| Logical role | Codex model | Effort | Claude Code alias | Effort |
-| --- | --- | --- | --- | --- |
-| Luna Light | `gpt-6-luna` | none | `haiku` | low |
-| Luna Ops | `gpt-6-luna` | low | `haiku` | low |
-| Luna | `gpt-6-luna` | medium | `haiku` | medium |
-| Luna Scout | `gpt-6-luna` | high | `haiku` | high |
-| Terra | `gpt-6.1-terra` | medium | `sonnet` | medium |
-| Sol | `gpt-6.2-sol` | high | `opus` | high |
-| Astra | `gpt-6.2-astra` | high | `fable` | high |
+| Role | Model | Thinking |
+| --- | --- | --- |
+| `small` | `gpt-6-luna` | medium |
+| `small-ops` | `gpt-6-luna` | low |
+| `small-scout` | `gpt-6-luna` | high |
+| `light` | `gpt-6-luna` | off |
+| `medium` | `gpt-6.1-terra` | medium |
+| `large` | `gpt-6.2-sol` | high |
+| `xlarge` | `gpt-6.2-astra` | high |
 
-These defaults describe the shipped configuration, not a measured equivalence between providers or a guarantee of availability. Codex role names use underscores (`luna_light`, `luna_ops`, `luna_scout`); Claude Code uses hyphens.
+Codex usage is accounted as subscription. Explicit `roles` overrides still win. The root stays pi's own session model; `gpt-6.1-terra` at medium thinking is recommended (`pi --model openai-codex/gpt-6.1-terra`). Set options in JSON (project overrides user):
 
-Edit the installed native agent definitions to customize worker models or effort. Select the root model through the host, since installing a skill does not switch it automatically. An optional [Codex configuration example](.agents/skills/orchestrator/assets/codex/config.example.toml) is supplied; review and merge only desired fields.
+- User: `~/.pi/agent/orchestrator.json`
+- Project: `.pi/orchestrator.json`
 
-Use existing authorized models and tools. Fable is an exceptional consultation tier only when existing usage authorization is confirmed; no automatic paid-credit activation, premium fallback, or permission expansion occurs.
-
-### User preferences
-
-You can specify your priorities directly in the task prompt:
-
-```text
-$orchestrator Implement this feature. lambda=0.
-Use the existing test suite and preserve backwards compatibility.
+```json
+{
+  "roles": { "small": { "model": "provider/model", "thinking": "medium" } },
+  "concurrency": 4,
+  "limits": { "provider": { "openai-codex": 3 }, "role": { "large": 1 } },
+  "retries": 2,
+  "autoAccept": "substantial",
+  "verification": "risk",
+  "implementer": "small",
+  "verifier": "small-scout",
+  "probes": "design",
+  "escalateAfter": 2,
+  "advisor": "large",
+  "timeoutSeconds": 0,
+  "checkTimeoutSeconds": 300,
+  "maxQueued": 64,
+  "budget": { "cost": 0, "tokens": 0, "seconds": 0 },
+  "lambda": 0.05,
+  "mode": "balanced",
+  "route": "auto",
+  "gate": "enforce",
+  "implementers": ["small"],
+  "efforts": [],
+  "pricing": { "provider/model": { "input": 1.25, "output": 10, "cacheRead": 0.125 } },
+  "billing": { "openai-codex": "subscription" },
+  "models": { "allow": ["openai-codex/*"], "deny": [] },
+  "defectCost": 0.5
+}
 ```
 
-You may also specify deliverables, forbidden paths, desired verification, resource or approval constraints, and a preference for speed or cost. These remain constraints on the execution plan, not reasons to weaken required correctness.
+Verification options:
 
-## Evaluation and benchmarking
+- `probes`. With `design` (the default), every substantial or high-risk task with model-judged behavior criteria gets a verifier-role worker that writes executable probes from the spec while the task is being implemented. The runtime runs them like checks: a failure goes back to the implementer as command output, with no model review round. A passing probe marked `decides` is runtime-observed evidence, so the criterion needs no separate verifier, except at high risk, which always gets one. With `regression`, only verifier counterexamples become probes; with `off`, nothing does. Under either `design` or `regression`, each verifier FAIL comes with a reproducing command, which is kept only if it actually fails on the reviewed revision. Probes apply only while the task specification, criterion version and declared input digest match.
+- `escalateAfter`. When a criterion has failed on this many consecutive revisions, the runtime consults `advisor` once and adds its answer to the task's guidance, instead of repeating the same rework (`0` turns this off).
+- Verifiers are told which check and probe results the runtime already has, so they don't rerun them. Workers continuing their own session get a compact assignment that carries only what changed.
 
-Orchestrator is designed to reduce unnecessary high-tier reasoning, context processing, and rework. Those benefits must be measured rather than assumed.
+The economic options:
 
-Compare against ordinary native single-agent execution and, where appropriate, a fixed multi-agent baseline. Use identical initial snapshots, acceptance requirements, tool permissions, runtime conditions, and comparable model settings. Include representative tasks of varying complexity and repeat trials where feasible.
+- `lambda` is the value of time in $ per minute.
+- `mode` is `balanced`, `quality` (a higher adequacy bar and more risk aversion) or `cost` (the cheapest adequate option).
+- `route` forces `direct` or `orchestrate` for every session; `/route auto|direct|orchestrate` forces it for the current session only, and `/orchestrate <goal>` forces orchestration.
+- `gate`:
+  - `enforce` refuses unprofitable plans;
+  - `advise` only reports;
+  - `off` skips the gate.
+- `efforts` lists the thinking levels the runtime may choose between. Empty means each role's own level.
+- `pricing` is in $ per million tokens and replaces pi's catalog prices.
+- `billing: "subscription"` accounts that provider's usage at its API-equivalent price, separately from spend.
+- Usage with no known price is shown as unknown (`$…?`), never as zero.
+- `models` restricts worker models. A deny rule always wins, and a project can narrow the user's allow list but never widen it.
+- `profiles` sets where profiles and the routing log are kept (default `~/.pi/agent/orchestrator/`).
 
-Record acceptance/pass rate, actual wall-clock time, input/cached/output token usage where exposed, model and effort, tool and compute costs, rework, handoff overhead, and verification results. Compare costs for equivalent accepted deliverables, include failed attempts, and distinguish actual billed cost from estimates or unmeasured subscription usage.
+`verification` defaults to `risk`. Set it to `strict` to require independent evidence for every unchecked criterion in new or amended tasks, including routine tasks and coverage. High-risk work still needs an independent verifier and root approval.
 
-This release ships evaluation guidance, not an automatic telemetry collector or a verified universal performance advantage. See the [Benchmark protocol](.agents/skills/orchestrator/references/benchmark.md) for experiment designs covering routing, task granularity, operational delegation, context loading, dependencies, and acceptance.
+`autoAccept` is `none`, `routine` or `substantial`; high-risk tasks are always accepted by the root through `finalize`. A non-zero `budget` (worker and root spend, tokens, or seconds since the first plan) holds new work once it is reached. Configuration changes take effect at the next tool call. Project-local role prompts in `.pi/orchestrator/agents/` are loaded only when `projectRoles` is enabled in user configuration, so a repository cannot enable its own prompts. Set `debugTools: true` to expose a raw `ledger` inspection tool.
 
-## Compatibility and limitations
+Bundled role definitions are in [`agents/`](agents/). User overrides belong in `~/.pi/agent/orchestrator/agents/`. Keep model access and tool permissions within the authorization already available to your pi installation.
 
-- **Native hosts:** Codex and Claude Code are separate supported execution environments. They do not form a combined cross-provider model pool.
-- **Availability:** Model aliases, reasoning efforts, native subagent limits, nested calls, messaging, resume, and tool access vary by client and account.
-- **Scheduling:** v1.0.x is instruction-driven. There is no automatic scheduler, event bus, durable queue, background daemon, database, hard lease manager, or task dashboard.
-- **Security:** Orchestrator respects native sandbox and approval settings. Its write scopes and role policies are not independent security boundaries. It does not install or grant new GUI/MCP access.
-- **Cost:** The objective is a planning policy, not a guaranteed optimizer or an exact billing meter.
-- **Reliability:** Agents can make errors. Acceptance requires appropriate evidence, and integration or real-runtime checks cannot be replaced by unverified claims.
+## Development and benchmarks
 
-The published release's static packaging checks are documented in [ORCHESTRATOR-README.md](ORCHESTRATOR-README.md). An authenticated live Codex or Claude Code session was not run as part of that release's build verification. Perform the host-specific smoke tests locally.
+The package scripts are:
 
-## Troubleshooting
-
-| Problem | What to check |
-| --- | --- |
-| Skill is not discovered | Correct project or personal skill directory; duplicate definitions; host version; restart after installation. |
-| Custom roles are missing | Copy the native TOML or Markdown definitions in addition to the skill; check native agent discovery. |
-| A model or effort is unavailable | Inspect local model availability and environment overrides; use an authorized alternative and disclose it. |
-| A worker cannot use a required tool | Confirm actual tool exposure, allowlists, session access, and permissions; choose a capable authorized worker or minimal direct fallback. |
-| Workers modify overlapping files | Reconcile write ownership and snapshots before integration; use disjoint paths or authorized worktrees where suitable. |
-| A task is reported complete without tests | Inspect the actual test output and evidence; mark the criterion NOT_RUN or PARTIAL until the required verification exists. |
-| Orchestration is slow or expensive | Check whether tasks are too fine-grained, unnecessary agents are spawned, context is duplicated, or root interactions are excessively noisy. Compare with direct execution on equivalent acceptance. |
-
-For platform-specific commands, limitations, and diagnostic steps, use the [Codex setup](.agents/skills/orchestrator/references/codex-setup.md) or [Claude Code setup](.claude/skills/orchestrator/references/claude-setup.md) guide.
-
-## Repository structure and documentation
-
-```text
-orchestrator/
-├── .agents/skills/orchestrator/   # Codex skill
-│   ├── SKILL.md                   # Root policy and entrypoint
-│   ├── VERSION
-│   ├── assets/                    # Native agents, example config, evidence schema
-│   └── references/                # Conditional policies and setup guides
-├── .codex/agents/                  # Codex native agent definitions
-├── .claude/
-│   ├── agents/                    # Claude Code native agent definitions
-│   └── skills/orchestrator/       # Matching skill and references
-├── docs/releases/                 # Versioned release notes
-├── ORCHESTRATOR-README.md          # Detailed release/install notes
-├── CHANGELOG.md
-├── IMPORT-HISTORY.md
-├── archive-manifest.json
-└── README.md
+```sh
+npm install
+npm run typecheck
+npm test
+npm run bench
 ```
+
+The benchmarks measure runtime overhead such as ledger operations, manifest capture, worker helpers, and end-to-end process startup. They do not measure model quality or prove that orchestration is better than direct execution. See [benchmark commands and suites](bench/README.md) and the [evaluation protocol](skills/orchestrator/references/benchmark.md) for agent-level comparisons.
+
+## Compatibility and limits
+
+- This development package targets pi. The tagged v1.0.x line documents the earlier skill packages.
+- A worker runs as a local pi process. It receives no extensions, MCP servers, skills, or prompt templates; tool access comes from its role definition.
+- The scheduler runs inside the root pi session. The ledger preserves execution intent, task focus and deferred rework briefs across restarts. Narrowing execution focus lets running attempts finish and pauses queued attempts outside the selection. Run `execute` without a task list to resume the whole plan. A retry counts when it enters the queue. Optional work held for budget reserves yields admission to required work. The next session process adopts queued work and retries interrupted tasks even when the queue was empty.
+- Task checks and independent verifiers guard their declared inputs and outputs against overlapping orchestrated writes. The runtime compares snapshots between commands and stops on drift. Keep checks read-only. A command or an external process can still change and restore files within a single command interval.
+- Session ownership is local to a single ledger on one host. Separate sessions in the same checkout still need separate worktrees for concurrent edits.
+- On POSIX, timeout and cancellation signal the check’s process group. A subprocess that starts a separate session can outlive that group.
+- Without `isolate`, write scopes are coordination plus after-the-fact detection, not a filesystem sandbox. Worktree isolation requires git.
+- The cost objective is a planning policy, not a billing meter or guaranteed optimizer. Verify consequential behavior at the real integration boundary.
+
+## Documentation
 
 | Document | Purpose |
 | --- | --- |
-| [Skill entrypoint](.agents/skills/orchestrator/SKILL.md) | Core workflow, objective, invariants, and conditional loading triggers |
-| [Scheduling](.agents/skills/orchestrator/references/scheduling.md) | Decomposition, readiness, prioritization, cost, and resource decisions |
-| [Protocol](.agents/skills/orchestrator/references/protocol.md) | Task state, artifact versions, ownership, checkpoints, and context |
-| [Verification](.agents/skills/orchestrator/references/verification.md) | Test ownership, evidence validity, integration, and acceptance |
-| [Escalation](.agents/skills/orchestrator/references/escalation.md) | Routing, recovery, escalation packets, and stop conditions |
-| [Benchmark](.agents/skills/orchestrator/references/benchmark.md) | Evaluation methodology and reproducibility |
-| [Codex setup](.agents/skills/orchestrator/references/codex-setup.md) | Installation, configuration, smoke checks, and native capabilities |
-| [Claude Code setup](.claude/skills/orchestrator/references/claude-setup.md) | Installation, aliases, tool restrictions, lifecycle, and smoke checks |
-| [Release notes](docs/releases/) | Version-specific changes |
-| [Import history](IMPORT-HISTORY.md) | Recovered archive provenance |
+| [Orchestrator skill](skills/orchestrator/SKILL.md) | Root workflow: routing, planning, reacting to attention events. |
+| [Scheduling](skills/orchestrator/references/scheduling.md) | Decomposition, readiness, prioritization, and resource decisions. |
+| [Coordination protocol](skills/orchestrator/references/protocol.md) | Task lifecycle, dependencies, ownership, evidence, and context. |
+| [Verification](skills/orchestrator/references/verification.md) | Risk-based test roles, evidence quality, freshness, and acceptance. |
+| [Escalation](skills/orchestrator/references/escalation.md) | Routing, recovery, and stop conditions. |
+| [Benchmark protocol](skills/orchestrator/references/benchmark.md) | Reproducible evaluation methodology. |
+| [Changelog](CHANGELOG.md) | Recovered v1.0.x release notes. |
+| [Import history](IMPORT-HISTORY.md) | Provenance of the recovered historical packages. |
 
-The two installed skill copies are intended to remain identical. When modifying shared policy, keep both copies and corresponding installed/asset agent definitions synchronized.
+## Release history
 
-## Release history and roadmap
+The repository contains tags for [v1.0.0](https://github.com/brendonwang/orchestrator/releases/tag/v1.0.0) through [v1.0.3](https://github.com/brendonwang/orchestrator/releases/tag/v1.0.3). Those releases cover the earlier skill-only line; the [changelog](CHANGELOG.md) summarizes their changes.
 
-| Version | Major changes |
-| --- | --- |
-| [v1.0.0](https://github.com/brendonwang/orchestrator/releases/tag/v1.0.0) | Initial native Codex orchestration, tiered routing, scheduling, and verification. |
-| [v1.0.1](https://github.com/brendonwang/orchestrator/releases/tag/v1.0.1) | Native Claude Code support and host-independent logical roles. |
-| [v1.0.2](https://github.com/brendonwang/orchestrator/releases/tag/v1.0.2) | Versioned artifact dependencies, acceptance semantics, evidence binding, and selective context. |
-| [v1.0.3](https://github.com/brendonwang/orchestrator/releases/tag/v1.0.3) | Luna Ops and improved routing of observation-heavy operational workflows. |
-
-The historical compact v1.0 variant and intermediate snapshots are preserved separately; see the [changelog](CHANGELOG.md) and [import history](IMPORT-HISTORY.md).
-
-The v1.0.x series establishes the coordination and acceptance policies. Its references also describe scheduler-ready dependency, event reconciliation, and evidence ingestion semantics as foundations for future programmatic scheduling.
-
-An automatic scheduler, automated telemetry, stronger machine-enforced state and dependency management, and further context optimization are potential directions beyond the shipped instruction-driven architecture. They should not be treated as features of the current release.
-
----
-
-**Orchestrator:** delegate execution, preserve strategic reasoning, and accept results on evidence.
+The current package manifest identifies this pi development preview as `1.1.0-pi.0`. It adds a pi extension with isolated workers and an enforced, session-scoped task ledger. It is not presented as a published v1.1 release.
