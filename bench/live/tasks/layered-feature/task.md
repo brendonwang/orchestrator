@@ -1,0 +1,1 @@
+Implement the reservations feature described in FEATURE.md across the existing inventory app (storage, service, HTTP-style API, CLI, docs). Existing behavior must keep working (`node test.mjs` passes at the start and must pass at the end), v1 database files must be migrated transparently, and you should add tests for the new behavior to `test.mjs` or a new `test/` directory.

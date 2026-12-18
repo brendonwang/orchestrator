@@ -1,0 +1,1 @@
+{ "title": "Off-by-one in range()", "category": "direct", "suites": ["smoke"], "expect": { "max": 0 }, "timeoutMin": 10 }

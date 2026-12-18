@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+const { range } = await import(pathToFileURL(join(process.argv[2], "range.mjs")).href);
+assert.deepEqual(range(0, 3), [0, 1, 2]);
+assert.deepEqual(range(2, 2), []);
+assert.deepEqual(range(5, 1, -2), [5, 3]);
+assert.deepEqual(range(0, 10, 3), [0, 3, 6, 9]);
+assert.deepEqual(range(-1, -4, -1), [-1, -2, -3]);
+assert.throws(() => range(0, 1, 0), RangeError);

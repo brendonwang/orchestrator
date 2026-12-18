@@ -1,0 +1,13 @@
+{
+  "_comment": "Recommended Codex tier -> model mapping. Effort 'none' maps to pi thinking 'off'.",
+  "root": { "model": "openai-codex/gpt-6.1-terra", "thinking": "medium" },
+  "roles": {
+    "small":       { "model": "openai-codex/gpt-6-luna",     "thinking": "medium" },
+    "small-ops":   { "model": "openai-codex/gpt-6-luna",     "thinking": "low" },
+    "small-scout": { "model": "openai-codex/gpt-6-luna",     "thinking": "high" },
+    "light":       { "model": "openai-codex/gpt-6-luna",     "thinking": "off" },
+    "medium":      { "model": "openai-codex/gpt-6.1-terra",  "thinking": "medium" },
+    "large":       { "model": "openai-codex/gpt-6.2-sol",    "thinking": "high" },
+    "xlarge":      { "model": "openai-codex/gpt-6.2-astra",  "thinking": "high" }
+  }
+}

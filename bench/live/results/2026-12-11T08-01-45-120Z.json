@@ -1,0 +1,108 @@
+{
+  "at": "2026-12-11T08:02:40.092Z",
+  "tiers": {
+    "_comment": "Recommended Codex tier -> model mapping. Effort 'none' maps to pi thinking 'off'.",
+    "root": {
+      "model": "openai-codex/gpt-6.1-terra",
+      "thinking": "medium"
+    },
+    "roles": {
+      "small": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "medium"
+      },
+      "small-ops": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "low"
+      },
+      "small-scout": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "high"
+      },
+      "light": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "off"
+      },
+      "medium": {
+        "model": "openai-codex/gpt-6.1-terra",
+        "thinking": "medium"
+      },
+      "large": {
+        "model": "openai-codex/gpt-6.2-sol",
+        "thinking": "high"
+      },
+      "xlarge": {
+        "model": "openai-codex/gpt-6.2-astra",
+        "thinking": "high"
+      }
+    }
+  },
+  "tasks": [
+    "small-fix",
+    "integration-bug"
+  ],
+  "variants": [
+    "orchestrated"
+  ],
+  "trials": 1,
+  "results": [
+    {
+      "task": "small-fix",
+      "variant": "orchestrated",
+      "trial": 1,
+      "pass": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 15225,
+      "root": {
+        "input": 6397,
+        "output": 204,
+        "cacheRead": 22656,
+        "cacheWrite": 0,
+        "cost": 0.0085498,
+        "turns": 5,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [],
+      "total": {
+        "input": 6397,
+        "output": 204,
+        "cacheRead": 22656,
+        "cacheWrite": 0,
+        "cost": 0.0085498,
+        "turns": 5
+      },
+      "finalText": "Fixed `range.mjs` to exclude the end value for both positive and negative steps.\n\nVerification: `node test.mjs` passes.",
+      "workdir": "/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/orch-live-small-fix-orchestrated-SK10BL"
+    },
+    {
+      "task": "integration-bug",
+      "variant": "orchestrated",
+      "trial": 1,
+      "pass": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 39388,
+      "root": {
+        "input": 8886,
+        "output": 1216,
+        "cacheRead": 36352,
+        "cacheWrite": 0,
+        "cost": 0.016783599999999996,
+        "turns": 7,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [],
+      "total": {
+        "input": 8886,
+        "output": 1216,
+        "cacheRead": 36352,
+        "cacheWrite": 0,
+        "cost": 0.016783599999999996,
+        "turns": 7
+      },
+      "finalText": "Fixed CSV parsing for quoted commas, escaped quotes, and multiline fields. Numeric values are now converted to numbers, while `zip` remains a string. The CLI interface is unchanged.\n\nVerified with `node --test test.mjs` — all 3 tests passed.",
+      "workdir": "/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/orch-live-integration-bug-orchestrated-XiXpS5"
+    }
+  ]
+}

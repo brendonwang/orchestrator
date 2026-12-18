@@ -1,0 +1,1 @@
+Bug report: `node cli.mjs data.csv` produces wrong JSON. Quoted fields that contain commas are split into extra columns, and numeric columns come out as strings, while the ZIP code column (`zip`) must stay a string because it has leading zeros. Fix the bugs; keep the CLI's interface the same.

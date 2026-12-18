@@ -1,0 +1,1 @@
+{ "title": "Reservations feature across store, service, API, CLI and docs, with schema migration (13 hidden criteria)", "category": "feature", "suites": ["delegation"], "expect": { "min": 2 }, "timeoutMin": 40 }

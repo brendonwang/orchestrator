@@ -1,0 +1,1 @@
+{ "title": "Five independent modules + barrel + CLI (16 hidden criteria)", "category": "parallel", "suites": ["delegation"], "expect": { "min": 3 }, "timeoutMin": 40 }

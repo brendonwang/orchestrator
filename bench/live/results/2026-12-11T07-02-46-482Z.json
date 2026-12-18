@@ -1,0 +1,245 @@
+{
+  "at": "2026-12-11T07:07:12.639Z",
+  "tiers": {
+    "_comment": "Tier -> model mapping carried over from the pre-pi Codex agents (.codex/agents/*.toml at HEAD). Codex effort 'none' maps to pi thinking 'off'.",
+    "root": {
+      "model": "openai-codex/gpt-6.1-terra",
+      "thinking": "medium"
+    },
+    "roles": {
+      "small": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "medium"
+      },
+      "small-ops": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "low"
+      },
+      "small-scout": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "high"
+      },
+      "light": {
+        "model": "openai-codex/gpt-6-luna",
+        "thinking": "off"
+      },
+      "medium": {
+        "model": "openai-codex/gpt-6.1-terra",
+        "thinking": "medium"
+      },
+      "large": {
+        "model": "openai-codex/gpt-6.2-sol",
+        "thinking": "high"
+      },
+      "xlarge": {
+        "model": "openai-codex/gpt-6.2-astra",
+        "thinking": "high"
+      }
+    }
+  },
+  "tasks": [
+    "integration-bug",
+    "parallel-features",
+    "small-fix"
+  ],
+  "variants": [
+    "baseline",
+    "orchestrated"
+  ],
+  "trials": 1,
+  "results": [
+    {
+      "task": "integration-bug",
+      "variant": "baseline",
+      "trial": 1,
+      "pass": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 36746,
+      "root": {
+        "input": 5237,
+        "output": 1300,
+        "cacheRead": 27648,
+        "cacheWrite": 0,
+        "cost": 0.013119400000000002,
+        "turns": 7,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [],
+      "total": {
+        "input": 5237,
+        "output": 1300,
+        "cacheRead": 27648,
+        "cacheWrite": 0,
+        "cost": 0.013119400000000002,
+        "turns": 7
+      },
+      "finalText": "Fixed CSV parsing for quoted commas, escaped quotes, and embedded newlines. Numeric values are now converted to numbers, while `zip` remains a string. The CLI interface is unchanged.\n\nVerified with `node --test csv.test.mjs` (4 tests passed)."
+    },
+    {
+      "task": "integration-bug",
+      "variant": "orchestrated",
+      "trial": 1,
+      "pass": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 39893,
+      "root": {
+        "input": 12188,
+        "output": 1354,
+        "cacheRead": 27776,
+        "cacheWrite": 0,
+        "cost": 0.020346799999999998,
+        "turns": 7,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [],
+      "total": {
+        "input": 12188,
+        "output": 1354,
+        "cacheRead": 27776,
+        "cacheWrite": 0,
+        "cost": 0.020346799999999998,
+        "turns": 7
+      },
+      "finalText": "Fixed CSV parsing for quoted commas, escaped quotes, and embedded newlines. Numeric values now become JSON numbers, while `zip` remains a string. The CLI interface is unchanged.\n\nVerified with `node --test test.mjs`: all 4 tests pass."
+    },
+    {
+      "task": "parallel-features",
+      "variant": "baseline",
+      "trial": 1,
+      "pass": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 24753,
+      "root": {
+        "input": 4683,
+        "output": 909,
+        "cacheRead": 13312,
+        "cacheWrite": 0,
+        "cost": 0.0098936,
+        "turns": 4,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [],
+      "total": {
+        "input": 4683,
+        "output": 909,
+        "cacheRead": 13312,
+        "cacheWrite": 0,
+        "cost": 0.0098936,
+        "turns": 4
+      },
+      "finalText": "Implemented `src/slugify.mjs` and `src/duration.mjs` according to the spec. Verified the examples and invalid duration inputs with Node assertions."
+    },
+    {
+      "task": "parallel-features",
+      "variant": "orchestrated",
+      "trial": 1,
+      "pass": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 143205,
+      "root": {
+        "input": 19455,
+        "output": 1231,
+        "cacheRead": 224256,
+        "cacheWrite": 0,
+        "cost": 0.036822799999999996,
+        "turns": 15,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [
+        {
+          "id": "small-1",
+          "usage": {
+            "input": 11137,
+            "output": 776,
+            "cacheRead": 9472,
+            "cacheWrite": 0,
+            "cost": 0.0015964200000000003,
+            "turns": 7
+          },
+          "model": "gpt-6-luna"
+        },
+        {
+          "id": "small-2",
+          "usage": {
+            "input": 7472,
+            "output": 1346,
+            "cacheRead": 10624,
+            "cacheWrite": 0,
+            "cost": 0.00152644,
+            "turns": 6
+          },
+          "model": "gpt-6-luna"
+        }
+      ],
+      "total": {
+        "input": 38064,
+        "output": 3353,
+        "cacheRead": 244352,
+        "cacheWrite": 0,
+        "cost": 0.039945659999999994,
+        "turns": 28
+      },
+      "finalText": "Implemented `src/slugify.mjs` and `src/duration.mjs` according to `SPEC.md`.\n\nVerified the functions with Node assertions covering the specified examples, invalid durations, Unicode marks, and duration round trips."
+    },
+    {
+      "task": "small-fix",
+      "variant": "baseline",
+      "trial": 1,
+      "pass": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 11258,
+      "root": {
+        "input": 4487,
+        "output": 232,
+        "cacheRead": 11904,
+        "cacheWrite": 0,
+        "cost": 0.006242200000000001,
+        "turns": 4,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [],
+      "total": {
+        "input": 4487,
+        "output": 232,
+        "cacheRead": 11904,
+        "cacheWrite": 0,
+        "cost": 0.006242200000000001,
+        "turns": 4
+      },
+      "finalText": "Fixed `range.mjs` to exclude the end value for both positive and negative steps.\n\nVerified: `node test.mjs` passes."
+    },
+    {
+      "task": "small-fix",
+      "variant": "orchestrated",
+      "trial": 1,
+      "pass": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 9274,
+      "root": {
+        "input": 831,
+        "output": 140,
+        "cacheRead": 18048,
+        "cacheWrite": 0,
+        "cost": 0.0024334,
+        "turns": 4,
+        "model": "gpt-6.1-terra"
+      },
+      "workers": [],
+      "total": {
+        "input": 831,
+        "output": 140,
+        "cacheRead": 18048,
+        "cacheWrite": 0,
+        "cost": 0.0024334,
+        "turns": 4
+      },
+      "finalText": "Fixed `range.mjs` to exclude the end value for both positive and negative steps.\n\nVerified: `node test.mjs` passes."
+    }
+  ]
+}

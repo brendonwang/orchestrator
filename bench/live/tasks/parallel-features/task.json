@@ -1,0 +1,1 @@
+{ "title": "Two independent modules from a spec", "category": "parallel", "suites": ["smoke", "delegation"], "expect": { "min": 2 }, "timeoutMin": 15 }
